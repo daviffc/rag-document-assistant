@@ -1,11 +1,13 @@
 /** Base class for problems with a document the caller sent; the API maps these to HTTP 4xx. */
+export type IngestionErrorCode = 'unsupported_format' | 'corrupt_document' | 'empty_document';
+
 export class IngestionError extends Error {
-  constructor(
-    message: string,
-    public readonly code: 'unsupported_format' | 'corrupt_document' | 'empty_document',
-  ) {
+  readonly code: IngestionErrorCode;
+
+  constructor(message: string, code: IngestionErrorCode) {
     super(message);
     this.name = 'IngestionError';
+    this.code = code;
   }
 }
 

@@ -41,6 +41,26 @@ startup; an invalid value stops the server with a message that lists every probl
 - Token counts come from a simple deterministic tokenizer (runs of letters/digits plus punctuation).
   It is not any model's tokenizer; model tokenizers usually report more tokens for the same text.
 
+## Retrieval eval
+
+`npm run eval` ingests the fictitious equipment manuals in [`data/corpus/`](data/corpus/) (2 PDF,
+2 DOCX, 2 XLSX, all invented) with the same parsers used for uploads, indexes them with a BM25
+implementation in [`src/retrieval/bm25.ts`](src/retrieval/bm25.ts) and scores the 40 questions in
+[`eval/perguntas.json`](eval/perguntas.json): answerable ones, trap questions with a false or unsafe
+premise, and unanswerable ones the assistant must refuse. It runs offline with no API key, and CI
+fails if the committed [`eval/resultados.md`](eval/resultados.md) does not match a fresh run.
+
+Current numbers (BM25 only, from `eval/resultados.md`):
+
+| Chunk size (tokens) | recall@3 | recall@5 | recall@8 | MRR@10 |
+| --- | --- | --- | --- | --- |
+| 300 | 81.3% | 96.9% | 100.0% | 0.782 |
+| 600 | 84.4% | 96.9% | 100.0% | 0.795 |
+| 1000 | 84.4% | 96.9% | 100.0% | 0.795 |
+
+The corpus is small, so these numbers compare configurations on this corpus rather than predict
+behavior at scale. Answer quality, refusals and hallucination rate need an LLM and are still pending.
+
 ## License
 
 [MIT](LICENSE)
