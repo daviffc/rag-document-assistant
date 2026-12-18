@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+# local agent/editor instruction files
+CLAUDE.md
+AGENTS.md
+# documents you upload locally are never committed; only the fictitious corpus is
+uploads/
+private/

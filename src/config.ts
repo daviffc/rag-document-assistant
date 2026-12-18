@@ -1,0 +1,41 @@
+import { z } from 'zod';
+
+/**
+ * Runtime configuration, read once from environment variables and validated with Zod
+ * so that a typo in the environment fails fast at startup instead of at the first request.
+ */
+const ConfigSchema = z
+  .object({
+    PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+    HOST: z.string().min(1).default('0.0.0.0'),
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+    DATABASE_URL: z.string().url().optional(),
+    AI_PROVIDER: z.enum(['fake', 'gemini']).default('fake'),
+    GEMINI_API_KEY: z
+      .string()
+      .optional()
+      .transform((value) => (value === '' ? undefined : value)),
+  })
+  .refine((config) => config.AI_PROVIDER !== 'gemini' || config.GEMINI_API_KEY !== undefined, {
+    message: 'GEMINI_API_KEY is required when AI_PROVIDER=gemini',
+    path: ['GEMINI_API_KEY'],
+  });
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+export class ConfigError extends Error {
+  constructor(public readonly issues: string[]) {
+    super(`Invalid configuration:\n  - ${issues.join('\n  - ')}`);
+    this.name = 'ConfigError';
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const result = ConfigSchema.safeParse(env);
+  if (!result.success) {
+    throw new ConfigError(
+      result.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`),
+    );
+  }
+  return result.data;
+}
