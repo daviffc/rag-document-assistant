@@ -27,4 +27,6 @@ jobs:
           npm run typecheck
       - name: Test
         run: npm test -- --reporter=default --reporter=github-actions
+      - name: Retrieval eval is up to date
+        run: npm run eval -- --check
       - run: npm run build

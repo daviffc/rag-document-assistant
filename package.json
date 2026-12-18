@@ -16,7 +16,9 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "corpus": "node scripts/build-corpus.ts",
+    "eval": "node eval/run.ts"
   },
   "repository": {
     "type": "git",
