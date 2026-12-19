@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createAiProvider, GeminiAiProvider } from '../src/ai/index.ts';
 import { ConfigError, loadConfig } from '../src/config.ts';
 
 describe('loadConfig', () => {
@@ -31,5 +32,23 @@ describe('loadConfig', () => {
       expect(issues.some((issue) => issue.startsWith('PORT'))).toBe(true);
       expect(issues.some((issue) => issue.startsWith('AI_PROVIDER'))).toBe(true);
     }
+  });
+});
+
+describe('createAiProvider', () => {
+  it('builds the provider named by AI_PROVIDER', () => {
+    expect(createAiProvider(loadConfig({})).name).toBe('fake-hash-256');
+    const gemini = createAiProvider(loadConfig({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'test-key' }));
+    expect(gemini).toBeInstanceOf(GeminiAiProvider);
+    expect(gemini.embeddingDimensions).toBe(768);
+  });
+
+  it('defaults the Gemini models and the AI timeout', () => {
+    expect(loadConfig({})).toMatchObject({
+      GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
+      GEMINI_GENERATION_MODEL: 'gemini-2.5-flash',
+      AI_TIMEOUT_MS: 30_000,
+    });
+    expect(() => loadConfig({ AI_TIMEOUT_MS: '10' })).toThrow(ConfigError);
   });
 });

@@ -31,6 +31,12 @@ export interface Chunk {
   location: SourceLocation;
 }
 
+/** A chunk together with the file it came from: the unit that retrieval returns and answers cite. */
+export interface SourcedChunk extends Chunk {
+  /** File name of the source document. */
+  document: string;
+}
+
 export function describeLocation(location: SourceLocation): string {
   switch (location.kind) {
     case 'page':
