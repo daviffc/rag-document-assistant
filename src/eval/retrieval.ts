@@ -1,12 +1,10 @@
 import { chunkSegments, type ChunkOptions } from '../ingest/chunker.ts';
-import type { Chunk, ParsedDocument } from '../ingest/types.ts';
+import type { ParsedDocument, SourcedChunk } from '../ingest/types.ts';
 import { fold } from '../retrieval/analyzer.ts';
 import { Bm25Index } from '../retrieval/bm25.ts';
 import { isGrounded, type GroundedQuestion, type Question } from './questions.ts';
 
-export interface CorpusChunk extends Chunk {
-  document: string;
-}
+export type CorpusChunk = SourcedChunk;
 
 export interface RetrievalConfig {
   chunk: ChunkOptions;

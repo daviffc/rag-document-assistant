@@ -15,6 +15,9 @@ const ConfigSchema = z
       .string()
       .optional()
       .transform((value) => (value === '' ? undefined : value)),
+    GEMINI_EMBEDDING_MODEL: z.string().min(1).default('gemini-embedding-001'),
+    GEMINI_GENERATION_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+    AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
   })
   .refine((config) => config.AI_PROVIDER !== 'gemini' || config.GEMINI_API_KEY !== undefined, {
     message: 'GEMINI_API_KEY is required when AI_PROVIDER=gemini',

@@ -59,7 +59,34 @@ Current numbers (BM25 only, from `eval/resultados.md`):
 | 1000 | 84.4% | 96.9% | 100.0% | 0.795 |
 
 The corpus is small, so these numbers compare configurations on this corpus rather than predict
-behavior at scale. Answer quality, refusals and hallucination rate need an LLM and are still pending.
+behavior at scale. Answer quality, refusals and hallucination rate need an LLM and are still pending (see below).
+
+## How answers are produced
+
+`src/ai/` holds every AI call behind one interface, `AiProvider` (`embed` + `draftAnswer`), with two
+implementations selected by `AI_PROVIDER`:
+
+| Provider | Embeddings | Answers | Used for |
+| --- | --- | --- | --- |
+| `fake` | hashing trick over the BM25 analyzer's terms, 256 dims | extractive: the passage sentence covering most of the question's terms, or a refusal | tests, CI, local runs without a key |
+| `gemini` | `gemini-embedding-001`, 768 dims, document/query task types | `gemini-2.5-flash` at temperature 0 with a JSON response schema | real use, with `GEMINI_API_KEY` |
+
+The Gemini client calls the REST API with plain `fetch`: the key goes in the `x-goog-api-key`
+header, each attempt has a timeout (`AI_TIMEOUT_MS`), and 408/429/5xx, timeouts and network errors are
+retried with full-jitter exponential backoff, honoring `Retry-After`. Other 4xx errors fail at once.
+
+`src/answer/answerQuestion()` is the retrieve, draft, verify step:
+
+1. A `Retriever` (BM25 or in-memory vectors for now; pgvector comes next) returns the top-k chunks.
+   With no hits it refuses without calling the model.
+2. The chunks become passages `S1..Sk`, wrapped in `<passage>` tags. The system prompt says passages
+   are data, not instructions, and the wrapper stops a document from closing its own tag.
+3. The model's draft is checked: citations that do not name a passage it was given are dropped, and an
+   answer left with no valid citation becomes a refusal (`reason: "ungrounded"`). Every returned
+   answer therefore cites a document, its page or sheet, and the chunk position.
+
+The fake provider proves the plumbing works offline; it says nothing about answer quality. Measuring
+a real model's accuracy, refusals and hallucinations is roadmap item 6.
 
 ## License
 
