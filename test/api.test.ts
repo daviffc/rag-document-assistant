@@ -41,7 +41,7 @@ describe('document and question API', () => {
 
     it('reports the database as healthy', async () => {
       const response = await app.inject({ method: 'GET', url: '/health' });
-      expect(response.json()).toEqual({ status: 'ok', provider: 'fake', database: 'ok' });
+      expect(response.json()).toEqual({ status: 'ok', provider: 'fake', reranker: 'none', database: 'ok' });
     });
 
     it('indexes an upload, answers from it with a citation and refuses what it does not cover', async () => {
@@ -148,6 +148,15 @@ describe('document and question API', () => {
     const response = await upload('big.pdf', Buffer.alloc(1024 * 1024 + 1, 0x20));
     expect(response.statusCode).toBe(413);
     expect(response.json().error).toBe('file_too_large');
+  });
+
+  it('answers through the lexical reranker when RERANKER=lexical', async () => {
+    await start(new FakeAiProvider(), { RERANKER: 'lexical', RERANK_CANDIDATES: '10' });
+    expect((await app.inject({ method: 'GET', url: '/health' })).json()).toMatchObject({ reranker: 'lexical' });
+    await upload('gx.docx', await buildDocx('Generator GX (fictitious)', ['Check the coolant level daily.', 'Change the air filter every 250 hours.']));
+    const response = await app.inject({ method: 'POST', url: '/questions', payload: { question: 'How often to change the air filter?', k: 1 } });
+    expect(response.json()).toMatchObject({ status: 'answered', citations: [{ document: 'gx.docx' }] });
+    expect(response.json().answer).toContain('250 hours');
   });
 
   it.each([

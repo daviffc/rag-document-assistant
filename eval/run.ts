@@ -1,6 +1,7 @@
 /**
  * Offline retrieval eval: ingests data/corpus with the production parsers, indexes it with BM25 at
- * several chunk sizes and writes recall@k and MRR to eval/resultados.md. Needs no API key.
+ * several chunk sizes, with and without the lexical reranker, and writes recall@k and MRR to
+ * eval/resultados.md. Needs no API key. The LLM part lives in eval/llm.ts.
  *
  * Usage:
  *   npm run eval             # rewrite eval/resultados.md
@@ -11,6 +12,7 @@ import { join } from 'node:path';
 import { evaluateRetrieval, type RetrievalReport } from '../src/eval/retrieval.ts';
 import { isGrounded, parseQuestions, type Question } from '../src/eval/questions.ts';
 import { parseDocument } from '../src/ingest/parsers.ts';
+import { LexicalReranker } from '../src/retrieval/rerank.ts';
 import type { ParsedDocument } from '../src/ingest/types.ts';
 
 const ROOT = join(import.meta.dirname, '..');
@@ -22,6 +24,7 @@ const OVERLAP_RATIO = 0.1;
 const KS = [3, 5, 8];
 const MRR_CUTOFF = 10;
 const DEFAULT_CHUNK_SIZE = 600;
+const RERANK_CANDIDATES = 20;
 
 async function loadCorpus(): Promise<ParsedDocument[]> {
   const files = (await readdir(CORPUS_DIR)).filter((file) => /\.(pdf|docx|xlsx)$/.test(file)).sort();
@@ -30,7 +33,12 @@ async function loadCorpus(): Promise<ParsedDocument[]> {
 
 const percent = (value: number): string => `${(value * 100).toFixed(1)}%`;
 
-function render(documents: ParsedDocument[], questions: Question[], reports: Map<number, RetrievalReport>): string {
+function render(
+  documents: ParsedDocument[],
+  questions: Question[],
+  reports: Map<number, RetrievalReport>,
+  reranked: Map<number, RetrievalReport>,
+): string {
   const grounded = questions.filter(isGrounded);
   const counts = {
     answerable: questions.filter((q) => q.type === 'answerable').length,
@@ -63,6 +71,40 @@ function render(documents: ParsedDocument[], questions: Question[], reports: Map
     );
   }
 
+  lines.push(
+    '',
+    '### Com reranking lexical',
+    '',
+    `O BM25 devolve ${RERANK_CANDIDATES} candidatos e o \`LexicalReranker\` (\`src/retrieval/rerank.ts\`) os reordena ` +
+      'antes do corte em k: metade da nota vem do BM25 e metade de quanto dos termos da pergunta (com um ' +
+      'stemming simples por prefixo) aparece numa mesma frase e no trecho inteiro. Os pesos foram fixados antes ' +
+      'de rodar o eval, não ajustados nele.',
+    '',
+    `| Tamanho do trecho (tokens) | ${KS.map((k) => `recall@${k} sem → com`).join(' | ')} | MRR@${MRR_CUTOFF} sem → com |`,
+    `| --- | ${KS.map(() => '---').join(' | ')} | --- |`,
+  );
+  for (const [size, report] of reranked) {
+    const base = reports.get(size)!;
+    lines.push(
+      `| ${size} | ${KS.map((k) => `${percent(base.recallAtK[k] ?? 0)} → ${percent(report.recallAtK[k] ?? 0)}`).join(' | ')} | ` +
+        `${base.mrr.toFixed(3)} → ${report.mrr.toFixed(3)} |`,
+    );
+  }
+  const changed = (reports.get(DEFAULT_CHUNK_SIZE)?.perQuestion ?? []).flatMap((before) => {
+    const after = reranked.get(DEFAULT_CHUNK_SIZE)?.perQuestion.find((result) => result.id === before.id);
+    return after === undefined || after.firstRelevantRank === before.firstRelevantRank ? [] : [{ before, after }];
+  });
+  lines.push('', `Perguntas cuja posição mudou com o reranking (trechos de ${DEFAULT_CHUNK_SIZE} tokens):`, '');
+  if (changed.length === 0) {
+    lines.push('Nenhuma.');
+  } else {
+    lines.push('| Pergunta | Sem reranking | Com reranking |', '| --- | --- | --- |');
+    const show = (rank: number | null): string => (rank === null ? `fora do top ${MRR_CUTOFF}` : String(rank));
+    for (const { before, after } of changed) {
+      lines.push(`| ${before.id} | ${show(before.firstRelevantRank)} | ${show(after.firstRelevantRank)} |`);
+    }
+  }
+
   const defaultReport = reports.get(DEFAULT_CHUNK_SIZE);
   if (defaultReport !== undefined) {
     const misses = defaultReport.perQuestion.filter(({ firstRelevantRank: r }) => r === null || r > 3);
@@ -88,12 +130,16 @@ function render(documents: ParsedDocument[], questions: Question[], reports: Map
     '- Trechos nunca atravessam páginas de PDF nem abas de XLSX, então o tamanho máximo só muda o resultado',
     '  onde uma página, aba ou documento DOCX passa do limite.',
     '- Sem stemming: "trocar" (na pergunta) e "troque" (no manual) são termos diferentes para o BM25.',
+    '  O reranker usa um stemming por prefixo só na segunda etapa.',
+    '- Com 32 perguntas, cada pergunta vale 3,1 pontos de recall; diferenças de uma pergunta não provam',
+    '  que uma configuração é melhor em geral.',
     '',
     '## Respostas com LLM',
     '',
-    'Pendente. Acerto da resposta, recusa correta nas perguntas não respondíveis e taxa de alucinação',
-    'dependem do provedor de geração (módulos 4 e 6 do ROADMAP.md) e só serão medidos com `GEMINI_API_KEY`.',
-    'Recuperação densa (embeddings) e reranking também entram nesses módulos.',
+    'Pendente: ainda não há `GEMINI_API_KEY` configurada. `npm run eval:llm` mede acerto da resposta,',
+    'recusa correta nas perguntas não respondíveis, recusa indevida e alucinação com o Gemini, com e sem',
+    'reranking, e grava o resultado em `eval/resultados-llm.md`. Esse arquivo só existe depois de uma',
+    'execução real com a chave; ele não é conferido pelo CI, porque depende de um modelo pago e não determinístico.',
     '',
   );
   return lines.join('\n');
@@ -115,7 +161,20 @@ async function main(): Promise<void> {
       }),
     );
   }
-  const markdown = render(documents, questions, reports);
+  const reranker = new LexicalReranker();
+  const reranked = new Map<number, RetrievalReport>();
+  for (const size of CHUNK_SIZES) {
+    reranked.set(
+      size,
+      evaluateRetrieval(documents, questions, {
+        chunk: { maxTokens: size, overlapTokens: Math.round(size * OVERLAP_RATIO) },
+        ks: KS,
+        mrrCutoff: MRR_CUTOFF,
+        rerank: { candidates: RERANK_CANDIDATES, rank: (question, hits) => reranker.rank(question, hits) },
+      }),
+    );
+  }
+  const markdown = render(documents, questions, reports, reranked);
 
   if (check) {
     const current = await readFile(RESULTS_FILE, 'utf8').catch(() => '');

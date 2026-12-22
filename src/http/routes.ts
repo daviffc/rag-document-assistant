@@ -1,10 +1,12 @@
 import multipart from '@fastify/multipart';
 import type { FastifyError, FastifyInstance, FastifyReply } from 'fastify';
 import { answerQuestion } from '../answer/answer.ts';
+import { createRerankingRetriever } from '../answer/retrievers.ts';
 import { AiProviderError, type AiProvider } from '../ai/types.ts';
 import { addDocument, createPgVectorRetriever } from '../documents/service.ts';
 import type { DocumentStore } from '../documents/store.ts';
 import { IngestionError, type IngestionErrorCode } from '../ingest/errors.ts';
+import type { Reranker } from '../retrieval/rerank.ts';
 
 export interface ApiServices {
   store: DocumentStore;
@@ -16,6 +18,10 @@ export interface ApiOptions extends ApiServices {
   maxUploadBytes: number;
   /** Passages sent to the model when the request does not choose `k`. */
   defaultTopK: number;
+  /** Optional second retrieval stage, applied to `rerankCandidates` pgvector hits. */
+  reranker?: Reranker;
+  /** Chunks fetched from pgvector before reranking. Ignored without a reranker. Default 20. */
+  rerankCandidates?: number;
 }
 
 /** Every error response has this shape, so clients can switch on `error`. */
@@ -49,7 +55,9 @@ const documentIdParams = {
  */
 export async function registerApiRoutes(app: FastifyInstance, options: ApiOptions): Promise<void> {
   const { store, provider } = options;
-  const retriever = createPgVectorRetriever(store, provider);
+  const dense = createPgVectorRetriever(store, provider);
+  const retriever =
+    options.reranker === undefined ? dense : createRerankingRetriever(dense, options.reranker, options.rerankCandidates ?? 20);
 
   await app.register(multipart, {
     limits: { fileSize: options.maxUploadBytes, files: 1, fields: 5 },

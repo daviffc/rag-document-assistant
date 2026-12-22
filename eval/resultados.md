@@ -16,6 +16,25 @@ Sobreposição entre trechos: 10% do tamanho. MRR considera os 10 primeiros resu
 | 600 | 17 | 84.4% | 96.9% | 100.0% | 0.795 |
 | 1000 | 17 | 84.4% | 96.9% | 100.0% | 0.795 |
 
+### Com reranking lexical
+
+O BM25 devolve 20 candidatos e o `LexicalReranker` (`src/retrieval/rerank.ts`) os reordena antes do corte em k: metade da nota vem do BM25 e metade de quanto dos termos da pergunta (com um stemming simples por prefixo) aparece numa mesma frase e no trecho inteiro. Os pesos foram fixados antes de rodar o eval, não ajustados nele.
+
+| Tamanho do trecho (tokens) | recall@3 sem → com | recall@5 sem → com | recall@8 sem → com | MRR@10 sem → com |
+| --- | --- | --- | --- | --- |
+| 300 | 81.3% → 87.5% | 96.9% → 96.9% | 100.0% → 100.0% | 0.782 → 0.802 |
+| 600 | 84.4% → 87.5% | 96.9% → 96.9% | 100.0% → 100.0% | 0.795 → 0.789 |
+| 1000 | 84.4% → 87.5% | 96.9% → 96.9% | 100.0% → 100.0% | 0.795 → 0.789 |
+
+Perguntas cuja posição mudou com o reranking (trechos de 600 tokens):
+
+| Pergunta | Sem reranking | Com reranking |
+| --- | --- | --- |
+| q03 | 5 | 4 |
+| q06 | 4 | 3 |
+| q07 | 3 | 2 |
+| q17 | 1 | 2 |
+
 ### Perguntas fora do top 3 com trechos de 600 tokens
 
 | Pergunta | Posição do primeiro trecho relevante |
@@ -34,9 +53,13 @@ Sobreposição entre trechos: 10% do tamanho. MRR considera os 10 primeiros resu
 - Trechos nunca atravessam páginas de PDF nem abas de XLSX, então o tamanho máximo só muda o resultado
   onde uma página, aba ou documento DOCX passa do limite.
 - Sem stemming: "trocar" (na pergunta) e "troque" (no manual) são termos diferentes para o BM25.
+  O reranker usa um stemming por prefixo só na segunda etapa.
+- Com 32 perguntas, cada pergunta vale 3,1 pontos de recall; diferenças de uma pergunta não provam
+  que uma configuração é melhor em geral.
 
 ## Respostas com LLM
 
-Pendente. Acerto da resposta, recusa correta nas perguntas não respondíveis e taxa de alucinação
-dependem do provedor de geração (módulos 4 e 6 do ROADMAP.md) e só serão medidos com `GEMINI_API_KEY`.
-Recuperação densa (embeddings) e reranking também entram nesses módulos.
+Pendente: ainda não há `GEMINI_API_KEY` configurada. `npm run eval:llm` mede acerto da resposta,
+recusa correta nas perguntas não respondíveis, recusa indevida e alucinação com o Gemini, com e sem
+reranking, e grava o resultado em `eval/resultados-llm.md`. Esse arquivo só existe depois de uma
+execução real com a chave; ele não é conferido pelo CI, porque depende de um modelo pago e não determinístico.

@@ -20,6 +20,8 @@ const ConfigSchema = z
     AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(300_000).default(30_000),
     MAX_UPLOAD_MB: z.coerce.number().int().min(1).max(100).default(20),
     ANSWER_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
+    RERANKER: z.enum(['none', 'lexical']).default('none'),
+    RERANK_CANDIDATES: z.coerce.number().int().min(1).max(100).default(20),
   })
   .refine((config) => config.AI_PROVIDER !== 'gemini' || config.GEMINI_API_KEY !== undefined, {
     message: 'GEMINI_API_KEY is required when AI_PROVIDER=gemini',

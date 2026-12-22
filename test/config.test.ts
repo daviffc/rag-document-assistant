@@ -9,6 +9,13 @@ describe('loadConfig', () => {
     expect(config.DATABASE_URL).toBeUndefined();
   });
 
+  it('defaults to no reranker and validates the reranker settings', () => {
+    expect(loadConfig({})).toMatchObject({ RERANKER: 'none', RERANK_CANDIDATES: 20 });
+    expect(loadConfig({ RERANKER: 'lexical', RERANK_CANDIDATES: '50' })).toMatchObject({ RERANKER: 'lexical', RERANK_CANDIDATES: 50 });
+    expect(() => loadConfig({ RERANKER: 'cohere' })).toThrow(ConfigError);
+    expect(() => loadConfig({ RERANK_CANDIDATES: '0' })).toThrow(ConfigError);
+  });
+
   it('coerces the port from a string', () => {
     expect(loadConfig({ PORT: '8080' }).PORT).toBe(8080);
   });

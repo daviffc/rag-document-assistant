@@ -14,7 +14,7 @@ describe('GET /health', () => {
     app = await buildApp({ config: loadConfig({ LOG_LEVEL: 'silent' }) });
     const response = await app.inject({ method: 'GET', url: '/health' });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: 'ok', provider: 'fake', database: 'not_configured' });
+    expect(response.json()).toEqual({ status: 'ok', provider: 'fake', reranker: 'none', database: 'not_configured' });
   });
 
   it('does not expose the document endpoints without a database', async () => {
