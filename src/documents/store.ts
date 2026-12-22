@@ -1,0 +1,208 @@
+import type { RetrievedChunk } from '../answer/retrievers.ts';
+import { isUniqueViolation, type SqlClient, type SqlExecutor } from '../db/client.ts';
+import type { Chunk, DocumentFormat, SourceLocation } from '../ingest/types.ts';
+
+/** A stored document as the API returns it (chunks and vectors stay in the database). */
+export interface DocumentSummary {
+  id: string;
+  filename: string;
+  format: DocumentFormat;
+  sha256: string;
+  sizeBytes: number;
+  embeddingModel: string;
+  chunkCount: number;
+  createdAt: string;
+}
+
+export interface NewDocument {
+  filename: string;
+  format: DocumentFormat;
+  sha256: string;
+  sizeBytes: number;
+  embeddingModel: string;
+  chunks: readonly Chunk[];
+  /** One vector per chunk, same order. */
+  vectors: readonly (readonly number[])[];
+}
+
+interface DocumentRow {
+  id: string;
+  filename: string;
+  format: DocumentFormat;
+  sha256: string;
+  size_bytes: number;
+  embedding_model: string;
+  chunk_count: number;
+  created_at: Date | string;
+}
+
+interface ChunkRow {
+  filename: string;
+  chunk_index: number;
+  text: string;
+  token_count: number;
+  location: SourceLocation | string;
+  score: number | string;
+}
+
+const DOCUMENT_COLUMNS = 'id, filename, format, sha256, size_bytes, embedding_model, chunk_count, created_at';
+
+/** Rows per multi-row INSERT: 7 parameters each keeps a batch far below PostgreSQL's 65 535. */
+const CHUNK_INSERT_BATCH = 500;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** PostgreSQL persistence for documents, chunks and their embeddings (pgvector). */
+export class DocumentStore {
+  private readonly db: SqlClient;
+
+  constructor(db: SqlClient) {
+    this.db = db;
+  }
+
+  /**
+   * Inserts a document and all its chunks in one transaction, so a failure never leaves a document
+   * without chunks. If the same file was already stored for this embedding model (for example two
+   * concurrent uploads of it), returns the existing document with `created: false`.
+   */
+  async insert(document: NewDocument): Promise<{ document: DocumentSummary; created: boolean }> {
+    if (document.vectors.length !== document.chunks.length) {
+      throw new Error(`got ${document.vectors.length} vectors for ${document.chunks.length} chunks`);
+    }
+    try {
+      const summary = await this.db.transaction(async (tx) => {
+        const [row] = await tx.query<DocumentRow>(
+          `INSERT INTO documents (filename, format, sha256, size_bytes, embedding_model, chunk_count)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING ${DOCUMENT_COLUMNS}`,
+          [
+            document.filename,
+            document.format,
+            document.sha256,
+            document.sizeBytes,
+            document.embeddingModel,
+            document.chunks.length,
+          ],
+        );
+        await insertChunks(tx, row!.id, document);
+        return toSummary(row!);
+      });
+      return { document: summary, created: true };
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      const existing = await this.findByHash(document.sha256, document.embeddingModel);
+      if (existing === undefined) throw error;
+      return { document: existing, created: false };
+    }
+  }
+
+  async findByHash(sha256: string, embeddingModel: string): Promise<DocumentSummary | undefined> {
+    const [row] = await this.db.query<DocumentRow>(
+      `SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE sha256 = $1 AND embedding_model = $2`,
+      [sha256, embeddingModel],
+    );
+    return row === undefined ? undefined : toSummary(row);
+  }
+
+  async get(id: string): Promise<DocumentSummary | undefined> {
+    if (!UUID.test(id)) return undefined;
+    const [row] = await this.db.query<DocumentRow>(`SELECT ${DOCUMENT_COLUMNS} FROM documents WHERE id = $1`, [id]);
+    return row === undefined ? undefined : toSummary(row);
+  }
+
+  /** Newest first. */
+  async list(): Promise<DocumentSummary[]> {
+    const rows = await this.db.query<DocumentRow>(
+      `SELECT ${DOCUMENT_COLUMNS} FROM documents ORDER BY created_at DESC, id`,
+    );
+    return rows.map(toSummary);
+  }
+
+  /** Deletes a document and, through ON DELETE CASCADE, its chunks. Returns false if it did not exist. */
+  async delete(id: string): Promise<boolean> {
+    if (!UUID.test(id)) return false;
+    const rows = await this.db.query<{ id: string }>('DELETE FROM documents WHERE id = $1 RETURNING id', [id]);
+    return rows.length > 0;
+  }
+
+  /**
+   * Top-k chunks by cosine similarity among the chunks embedded with `embeddingModel`. The cast to
+   * `vector(N)`, the model filter and an ORDER BY on the bare distance are what let PostgreSQL use
+   * the partial HNSW index created by `ensureVectorIndex`.
+   */
+  async search(query: readonly number[], embeddingModel: string, k: number): Promise<RetrievedChunk[]> {
+    if (k <= 0) return [];
+    const dimensions = query.length;
+    if (!Number.isInteger(dimensions) || dimensions < 1) throw new Error('query vector is empty');
+    const cast = `vector(${dimensions})`;
+    const rows = await this.db.query<ChunkRow>(
+      `SELECT d.filename, c.chunk_index, c.text, c.token_count, c.location,
+              1 - (c.embedding::${cast} <=> $1::${cast}) AS score
+       FROM chunks c
+       JOIN documents d ON d.id = c.document_id
+       WHERE c.embedding_model = $2
+       ORDER BY c.embedding::${cast} <=> $1::${cast}
+       LIMIT $3`,
+      [toVectorLiteral(query), embeddingModel, k],
+    );
+    return rows.map((row) => ({
+      score: Number(row.score),
+      chunk: {
+        document: row.filename,
+        index: row.chunk_index,
+        text: row.text,
+        tokenCount: row.token_count,
+        location: typeof row.location === 'string' ? (JSON.parse(row.location) as SourceLocation) : row.location,
+      },
+    }));
+  }
+}
+
+async function insertChunks(tx: SqlExecutor, documentId: string, document: NewDocument): Promise<void> {
+  for (let start = 0; start < document.chunks.length; start += CHUNK_INSERT_BATCH) {
+    const params: unknown[] = [];
+    const tuples: string[] = [];
+    document.chunks.slice(start, start + CHUNK_INSERT_BATCH).forEach((chunk, offset) => {
+      const vector = document.vectors[start + offset]!;
+      const base = params.length;
+      params.push(
+        documentId,
+        chunk.index,
+        chunk.text,
+        chunk.tokenCount,
+        JSON.stringify(chunk.location),
+        document.embeddingModel,
+        toVectorLiteral(vector),
+      );
+      tuples.push(
+        `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}::jsonb, $${base + 6}, $${base + 7}::vector)`,
+      );
+    });
+    await tx.query(
+      `INSERT INTO chunks (document_id, chunk_index, text, token_count, location, embedding_model, embedding)
+       VALUES ${tuples.join(', ')}`,
+      params,
+    );
+  }
+}
+
+/** pgvector's text format, `[0.1,0.2,...]`. NaN or Infinity would be rejected by PostgreSQL anyway. */
+export function toVectorLiteral(vector: readonly number[]): string {
+  for (const value of vector) {
+    if (!Number.isFinite(value)) throw new Error('vector contains a non-finite value');
+  }
+  return `[${vector.join(',')}]`;
+}
+
+function toSummary(row: DocumentRow): DocumentSummary {
+  return {
+    id: row.id,
+    filename: row.filename,
+    format: row.format,
+    sha256: row.sha256,
+    sizeBytes: Number(row.size_bytes),
+    embeddingModel: row.embedding_model,
+    chunkCount: Number(row.chunk_count),
+    createdAt: new Date(row.created_at).toISOString(),
+  };
+}

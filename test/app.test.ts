@@ -10,10 +10,16 @@ describe('GET /health', () => {
     await app?.close();
   });
 
-  it('reports status and the active AI provider', async () => {
-    app = buildApp({ config: loadConfig({ LOG_LEVEL: 'silent' }) });
+  it('reports status, the active AI provider and that no database is configured', async () => {
+    app = await buildApp({ config: loadConfig({ LOG_LEVEL: 'silent' }) });
     const response = await app.inject({ method: 'GET', url: '/health' });
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: 'ok', provider: 'fake' });
+    expect(response.json()).toEqual({ status: 'ok', provider: 'fake', database: 'not_configured' });
+  });
+
+  it('does not expose the document endpoints without a database', async () => {
+    app = await buildApp({ config: loadConfig({ LOG_LEVEL: 'silent' }) });
+    const response = await app.inject({ method: 'GET', url: '/documents' });
+    expect(response.statusCode).toBe(404);
   });
 });

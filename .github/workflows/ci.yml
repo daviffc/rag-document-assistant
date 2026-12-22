@@ -11,6 +11,21 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    services:
+      # Real PostgreSQL + pgvector, so the store tests also run against a server and not only PGlite.
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag -d rag_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -26,6 +41,8 @@ jobs:
           echo "::add-matcher::.github/tsc-matcher.json"
           npm run typecheck
       - name: Test
+        env:
+          TEST_DATABASE_URL: postgres://rag:rag@localhost:5432/rag_test
         run: npm test -- --reporter=default --reporter=github-actions
       - name: Retrieval eval is up to date
         run: npm run eval -- --check

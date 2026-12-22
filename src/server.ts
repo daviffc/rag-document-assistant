@@ -1,9 +1,21 @@
+import { createAiProvider } from './ai/index.ts';
 import { buildApp } from './app.ts';
 import { ConfigError, loadConfig } from './config.ts';
+import { createPgClient } from './db/client.ts';
+import { DocumentStore, prepareDatabase } from './documents/index.ts';
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const app = buildApp({ config });
+  if (config.DATABASE_URL === undefined) {
+    throw new ConfigError(['DATABASE_URL: required to start the API (PostgreSQL with the pgvector extension)']);
+  }
+
+  const db = createPgClient({ connectionString: config.DATABASE_URL });
+  const provider = createAiProvider(config);
+  await prepareDatabase(db, provider);
+
+  const app = await buildApp({ config, services: { db, store: new DocumentStore(db), provider } });
+  app.addHook('onClose', async () => db.close());
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     process.once(signal, () => {
