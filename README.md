@@ -12,14 +12,91 @@ deterministic fake provider keeps tests and CI offline and free, and Gemini is u
 
 ## Run locally (current state)
 
+The API needs PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension.
+Until the docker-compose quickstart lands (roadmap item 7), start one with Docker:
+
 ```bash
+docker run -d --name rag-db -p 5432:5432 \
+  -e POSTGRES_USER=rag -e POSTGRES_PASSWORD=rag -e POSTGRES_DB=rag pgvector/pgvector:pg17
+
 npm ci
-npm test
-npm run dev          # http://localhost:3000/health
+npm test                                                   # no database or API key needed
+DATABASE_URL=postgres://rag:rag@localhost:5432/rag npm run dev   # http://localhost:3000
 ```
 
 Configuration is read from environment variables (see [.env.example](.env.example)) and validated at
-startup; an invalid value stops the server with a message that lists every problem.
+startup; an invalid value stops the server with a message that lists every problem. Migrations run
+automatically when the server starts.
+
+## HTTP API
+
+| Method and path | What it does |
+| --- | --- |
+| `POST /documents` | Upload a PDF, DOCX or XLSX as `multipart/form-data` in the field `file`. `201` when indexed, `200` with `"duplicate": true` when the same file (same SHA-256) was already indexed. |
+| `GET /documents` | List indexed documents, newest first. |
+| `GET /documents/:id` / `DELETE /documents/:id` | Read or delete one document (its chunks go with it). |
+| `POST /questions` | `{ "question": "...", "k": 5 }` (`k` optional, 1 to 20): a cited answer or a refusal. |
+| `GET /health` | Service status, AI provider and database reachability. |
+
+Example with the fictitious compressor manual and the offline `fake` provider (real output, `id`
+and timestamps will differ):
+
+```bash
+curl -F file=@data/corpus/ventura-vx30-compressor.pdf http://localhost:3000/documents
+curl -H 'content-type: application/json' \
+  -d '{"question": "Quando trocar o óleo lubrificante?", "k": 3}' http://localhost:3000/questions
+```
+
+```json
+{
+  "status": "answered",
+  "answer": "A cada 2.000 horas: troque o óleo lubrificante e o filtro de óleo.",
+  "citations": [
+    {
+      "passage": "S2",
+      "document": "ventura-vx30-compressor.pdf",
+      "location": { "kind": "page", "page": 4 },
+      "chunkIndex": 3,
+      "excerpt": "4. Plano de manutenção preventiva Diariamente: drene o condensado do reservatório de ar e verifique o nível de óleo pelo visor com a máquina parada. A cada 500 horas: limpe o filtro de ar com ar comprimido de dentro para fora; troque o elemento se estiver danificado. A cada 2.000 horas: troque o ól…"
+    }
+  ]
+}
+```
+
+A question the documents do not cover gets
+`{"status": "refused", "answer": "The provided documents do not contain the answer to this question.", "citations": [], "reason": "not_in_documents"}`.
+
+Errors always have the shape `{ "error": "<code>", "message": "..." }`: `missing_file` (400),
+`invalid_request` (400), `document_not_found` (404), `file_too_large` (413, limit `MAX_UPLOAD_MB`),
+`unsupported_format` and `multipart_required` (415), `corrupt_document` and `empty_document` (422),
+`ai_provider_error` (502) and `ai_provider_unavailable` (503, after the provider's retries).
+
+## Storage: PostgreSQL + pgvector
+
+`src/db/` and `src/documents/` keep everything in two tables (migration in
+[`src/db/migrations.ts`](src/db/migrations.ts)):
+
+- `documents`: file name, format, SHA-256, size, embedding model, chunk count. `UNIQUE (sha256,
+  embedding_model)` makes uploads idempotent: a repeated file is detected before any parsing or AI
+  call, and two concurrent uploads of it end with one row (the loser of the race gets the winner's).
+- `chunks`: text, token count, source location (`jsonb`: page, sheet or body), the embedding and the
+  model that produced it. `ON DELETE CASCADE` removes a document's chunks with it. A document and all
+  its chunks are written in one transaction, so a failed upload leaves nothing behind.
+
+The `embedding` column is a plain `vector` so that embeddings from different models (256-dim fake,
+768-dim Gemini) can coexist. HNSW indexes need a fixed length, so on startup the server creates a
+**partial expression index for the active model**, as the pgvector docs recommend:
+`USING hnsw ((embedding::vector(N)) vector_cosine_ops) WHERE embedding_model = '<model>'`. Searches
+use the same cast and filter, so the planner can use that index, and they never mix vectors from different models.
+Switching `AI_PROVIDER` therefore means re-uploading documents for the new model.
+
+Migrations run in one transaction under a PostgreSQL advisory lock, so two instances starting
+together cannot apply the same migration twice.
+
+Tests run the same SQL on [PGlite](https://pglite.dev) (PostgreSQL compiled to WebAssembly, with
+pgvector) in-process, so `npm test` needs no database. CI additionally runs the store tests against a
+real `pgvector/pgvector:pg17` service container, and checks that pgvector returns the same top results
+as the in-memory reference index on the fictitious corpus.
 
 ## How documents are ingested
 
@@ -77,7 +154,8 @@ retried with full-jitter exponential backoff, honoring `Retry-After`. Other 4xx 
 
 `src/answer/answerQuestion()` is the retrieve, draft, verify step:
 
-1. A `Retriever` (BM25 or in-memory vectors for now; pgvector comes next) returns the top-k chunks.
+1. A `Retriever` returns the top-k chunks: pgvector in the API, BM25 or in-memory vectors in the
+   eval and tests.
    With no hits it refuses without calling the model.
 2. The chunks become passages `S1..Sk`, wrapped in `<passage>` tags. The system prompt says passages
    are data, not instructions, and the wrapper stops a document from closing its own tag.
