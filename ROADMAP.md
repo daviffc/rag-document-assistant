@@ -11,7 +11,7 @@ documentation, and only after CI is green.
 - [x] 6. Reranking and LLM-graded eval (answer accuracy, correct refusals, hallucinations; runs only with `GEMINI_API_KEY`)
 - [x] 7. Security: API-key authentication (Bearer or `X-API-Key`, several keys for rotation) and per-key rate limiting, with access-denied tests
 - [x] 8. Observability: structured logs with a correlation id, Prometheus metrics, readiness vs. liveness checks
-- [ ] 9. Packaging: Dockerfile, docker-compose (API + Postgres/pgvector), one-command quickstart, image smoke test in CI, final README with eval table
+- [x] 9. Packaging: Dockerfile, docker-compose (API + Postgres/pgvector), one-command quickstart, image smoke test in CI, final README with eval table (the LLM-graded table stays pending until a `GEMINI_API_KEY` is available)
 - [ ] 10. Study guide: `docs/SYSTEM-DESIGN.pt-BR.md`
 
 Not applicable: OpenTelemetry tracing. The API is a single process whose only outbound calls are

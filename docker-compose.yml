@@ -1,0 +1,42 @@
+# API + PostgreSQL/pgvector. Start everything with ./scripts/quickstart.sh, or set API_KEYS and run
+#   docker compose up -d --build --wait
+name: rag-document-assistant
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: rag
+      POSTGRES_PASSWORD: rag
+      POSTGRES_DB: rag
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U rag -d rag']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published on the host: only the API talks to the database.
+
+  api:
+    build: .
+    image: rag-document-assistant:local
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://rag:rag@db:5432/rag
+      API_KEYS: ${API_KEYS:?API_KEYS is not set. Run ./scripts/quickstart.sh or see .env.example}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-60}
+      AI_PROVIDER: ${AI_PROVIDER:-fake}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      RERANKER: ${RERANKER:-none}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-20}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      # Bound to localhost: /metrics has no API key and should not be reachable from other machines.
+      - '127.0.0.1:${API_PORT:-3000}:3000'
+    restart: unless-stopped
+
+volumes:
+  pgdata:

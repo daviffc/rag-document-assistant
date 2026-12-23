@@ -10,19 +10,55 @@ Built with Node.js 22, TypeScript and Fastify. Every AI call goes through a prov
 deterministic fake provider keeps tests and CI offline and free, and Gemini is used when
 `GEMINI_API_KEY` is set.
 
-## Run locally (current state)
+## Quickstart
 
-The API needs PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension.
-Until the docker-compose quickstart lands (roadmap item 9), start one with Docker:
+Needs Docker with Compose v2. One command builds the image and starts the API with PostgreSQL +
+pgvector, using the offline `fake` AI provider:
 
 ```bash
-docker run -d --name rag-db -p 5432:5432 \
-  -e POSTGRES_USER=rag -e POSTGRES_PASSWORD=rag -e POSTGRES_DB=rag pgvector/pgvector:pg17
+./scripts/quickstart.sh
+```
 
+On the first run it writes `.env` with a random API key (`.env` is git-ignored), then runs
+`docker compose up -d --build --wait`, which returns once the database and the API report healthy, and
+prints ready-to-paste `curl` commands. On Windows PowerShell, without the script:
+
+```powershell
+$bytes = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+$env:API_KEYS = [Convert]::ToBase64String($bytes)
+docker compose up -d --build --wait
+```
+
+To use Gemini, add `AI_PROVIDER=gemini` and `GEMINI_API_KEY=...` to `.env` and run the command again.
+`docker compose down` stops everything; `docker compose down -v` also deletes the database volume.
+
+What the stack looks like ([`docker-compose.yml`](docker-compose.yml), [`Dockerfile`](Dockerfile)):
+
+```mermaid
+flowchart LR
+  client[curl / client] -- "API key, 127.0.0.1:3000" --> api["api: Node.js 22, non-root"]
+  api -- "SQL + vector search" --> db[("db: PostgreSQL 17 + pgvector, volume pgdata")]
+  api -. "only with AI_PROVIDER=gemini" .-> gemini[Gemini API]
+```
+
+- The image is built in two stages: TypeScript is compiled in the first, and the second holds only
+  `dist/` and production dependencies, running as the unprivileged `node` user.
+- The container health check calls `/health/live`, not `/health/ready`, so a database outage does not
+  make Docker restart a process that would recover by itself once the database is back.
+- The API port is published on `127.0.0.1` only, because `/metrics` has no key; the database port is
+  not published at all.
+- CI runs this exact quickstart on every push (job `docker-smoke`), then
+  [`scripts/smoke.ts`](scripts/smoke.ts) checks the running container over HTTP: health routes,
+  `401` without a key, upload, a cited answer, a refusal and `/metrics`. The same script can check any
+  deployment: `BASE_URL=... API_KEY=... node scripts/smoke.ts`.
+
+### Without Docker
+
+```bash
 npm ci
-npm test                                                   # no database or API key needed
+npm test                       # no database or API key needed (PGlite in-process)
 export API_KEYS=$(node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")
-DATABASE_URL=postgres://rag:rag@localhost:5432/rag npm run dev   # http://localhost:3000
+DATABASE_URL=postgres://rag:rag@localhost:5432/rag npm run dev   # needs PostgreSQL with pgvector
 ```
 
 Configuration is read from environment variables (see [.env.example](.env.example)) and validated at

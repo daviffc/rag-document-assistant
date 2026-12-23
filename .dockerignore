@@ -1,0 +1,16 @@
+.git
+.github
+node_modules
+dist
+coverage
+data
+eval
+test
+scripts
+*.log
+.env
+.env.*
+CLAUDE.md
+AGENTS.md
+uploads
+private
