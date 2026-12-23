@@ -31,3 +31,11 @@ export function fold(text: string): string {
 export function analyze(text: string): string[] {
   return (fold(text).match(TERM_PATTERN) ?? []).filter((term) => !STOPWORDS.has(term));
 }
+
+/** Splits on sentence punctuation and line breaks; spreadsheet rows are one line each. */
+export function splitSentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?;])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+}

@@ -1,4 +1,4 @@
-import { analyze } from '../retrieval/analyzer.ts';
+import { analyze, splitSentences } from '../retrieval/analyzer.ts';
 import type { AiProvider, AnswerDraft, AnswerRequest, EmbeddingTask } from './types.ts';
 import { normalize } from './vector.ts';
 
@@ -93,10 +93,4 @@ function fnv1a(text: string): number {
   return hash >>> 0;
 }
 
-/** Splits on sentence punctuation and line breaks; spreadsheet rows are one line each. */
-export function splitSentences(text: string): string[] {
-  return text
-    .split(/(?<=[.!?;])\s+|\n+/)
-    .map((sentence) => sentence.trim())
-    .filter((sentence) => sentence.length > 0);
-}
+export { splitSentences };

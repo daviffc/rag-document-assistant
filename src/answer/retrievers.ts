@@ -1,6 +1,7 @@
 import type { AiProvider } from '../ai/types.ts';
 import type { SourcedChunk } from '../ingest/types.ts';
 import { Bm25Index } from '../retrieval/bm25.ts';
+import type { Reranker } from '../retrieval/rerank.ts';
 import { InMemoryVectorIndex } from '../retrieval/vector-index.ts';
 
 export interface RetrievedChunk {
@@ -42,6 +43,22 @@ export async function createVectorRetriever(
     async search(question, k) {
       const [query] = await provider.embed([question], 'query');
       return index.search(query!, k).map(({ item, score }) => ({ chunk: item, score }));
+    },
+  };
+}
+
+/**
+ * Two-stage retrieval: the base retriever returns `candidates` chunks (cheap, wide net), the reranker
+ * reorders them and the top k are kept. With `candidates <= k` reranking can only reorder what would
+ * have been returned anyway, so the wide net is what lets it bring a lower-ranked chunk into the top k.
+ */
+export function createRerankingRetriever(base: Retriever, reranker: Reranker, candidates: number): Retriever {
+  if (!Number.isInteger(candidates) || candidates < 1) throw new Error('candidates must be a positive integer');
+  return {
+    async search(question, k) {
+      if (k <= 0) return [];
+      const hits = await base.search(question, Math.max(candidates, k));
+      return (await reranker.rerank(question, hits)).slice(0, k);
     },
   };
 }

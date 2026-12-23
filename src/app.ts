@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { Config } from './config.ts';
 import type { SqlClient } from './db/client.ts';
 import { registerApiRoutes, type ApiServices } from './http/routes.ts';
+import { LexicalReranker } from './retrieval/rerank.ts';
 
 export interface AppOptions {
   config: Config;
@@ -24,13 +25,13 @@ export async function buildApp({ config, services }: AppOptions): Promise<Fastif
 
   app.get('/health', async (_request, reply) => {
     if (services === undefined) {
-      return { status: 'ok', provider: config.AI_PROVIDER, database: 'not_configured' };
+      return { status: 'ok', provider: config.AI_PROVIDER, reranker: config.RERANKER, database: 'not_configured' };
     }
     try {
       await services.db.query('SELECT 1');
-      return { status: 'ok', provider: config.AI_PROVIDER, database: 'ok' };
+      return { status: 'ok', provider: config.AI_PROVIDER, reranker: config.RERANKER, database: 'ok' };
     } catch {
-      return reply.code(503).send({ status: 'degraded', provider: config.AI_PROVIDER, database: 'unavailable' });
+      return reply.code(503).send({ status: 'degraded', provider: config.AI_PROVIDER, reranker: config.RERANKER, database: 'unavailable' });
     }
   });
 
@@ -40,6 +41,8 @@ export async function buildApp({ config, services }: AppOptions): Promise<Fastif
       provider: services.provider,
       maxUploadBytes: config.MAX_UPLOAD_MB * 1024 * 1024,
       defaultTopK: config.ANSWER_TOP_K,
+      reranker: config.RERANKER === 'lexical' ? new LexicalReranker() : undefined,
+      rerankCandidates: config.RERANK_CANDIDATES,
     });
   }
 

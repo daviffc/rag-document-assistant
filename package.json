@@ -18,7 +18,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "corpus": "node scripts/build-corpus.ts",
-    "eval": "node eval/run.ts"
+    "eval": "node eval/run.ts",
+    "eval:llm": "node eval/llm.ts"
   },
   "repository": {
     "type": "git",

@@ -22,6 +22,13 @@ export interface GeminiProviderOptions {
   random?: () => number;
 }
 
+export interface JsonGenerationRequest {
+  systemPrompt: string;
+  userPrompt: string;
+  /** Gemini `responseSchema` (OpenAPI subset). */
+  responseSchema: Record<string, unknown>;
+}
+
 const DEFAULTS = {
   embeddingModel: 'gemini-embedding-001',
   generationModel: 'gemini-2.5-flash',
@@ -133,13 +140,28 @@ export class GeminiAiProvider implements AiProvider {
   }
 
   async draftAnswer(request: AnswerRequest): Promise<AnswerDraft> {
+    const draft = await this.generateJson({
+      systemPrompt: ANSWER_SYSTEM_PROMPT,
+      userPrompt: buildAnswerPrompt(request),
+      responseSchema: ANSWER_RESPONSE_SCHEMA,
+    });
+    const result = AnswerDraftSchema.safeParse(draft);
+    if (!result.success) throw new AiProviderError('gemini', 'answer does not match the expected shape');
+    return result.data;
+  }
+
+  /**
+   * One generateContent call at temperature 0 with a JSON response schema. Returns the parsed JSON;
+   * callers validate its shape with their own Zod schema. Used for answers and by the eval's judge.
+   */
+  async generateJson({ systemPrompt, userPrompt, responseSchema }: JsonGenerationRequest): Promise<unknown> {
     const body = {
-      systemInstruction: { parts: [{ text: ANSWER_SYSTEM_PROMPT }] },
-      contents: [{ role: 'user', parts: [{ text: buildAnswerPrompt(request) }] }],
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       generationConfig: {
         temperature: 0,
         responseMimeType: 'application/json',
-        responseSchema: ANSWER_RESPONSE_SCHEMA,
+        responseSchema,
       },
     };
     const json = await this.post(`models/${this.generationModel}:generateContent`, body);
@@ -154,15 +176,11 @@ export class GeminiAiProvider implements AiProvider {
       throw new AiProviderError('gemini', `empty answer (finishReason ${candidate?.finishReason ?? 'unknown'})`);
     }
 
-    let draft: unknown;
     try {
-      draft = JSON.parse(text);
+      return JSON.parse(text);
     } catch (error) {
       throw new AiProviderError('gemini', 'answer is not valid JSON', { cause: error });
     }
-    const result = AnswerDraftSchema.safeParse(draft);
-    if (!result.success) throw new AiProviderError('gemini', 'answer does not match the expected shape');
-    return result.data;
   }
 
   /** POSTs JSON with a per-attempt timeout, retrying transient failures with exponential backoff. */

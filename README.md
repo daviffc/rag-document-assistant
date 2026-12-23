@@ -135,8 +135,47 @@ Current numbers (BM25 only, from `eval/resultados.md`):
 | 600 | 84.4% | 96.9% | 100.0% | 0.795 |
 | 1000 | 84.4% | 96.9% | 100.0% | 0.795 |
 
+With the lexical reranker on top of 20 BM25 candidates (same file):
+
+| Chunk size (tokens) | recall@3 without → with | MRR@10 without → with |
+| --- | --- | --- |
+| 300 | 81.3% → 87.5% | 0.782 → 0.802 |
+| 600 | 84.4% → 87.5% | 0.795 → 0.789 |
+| 1000 | 84.4% → 87.5% | 0.795 → 0.789 |
+
 The corpus is small, so these numbers compare configurations on this corpus rather than predict
-behavior at scale. Answer quality, refusals and hallucination rate need an LLM and are still pending (see below).
+behavior at scale: one question is worth 3.1 points of recall, and the reranker's gain is one
+question at 600 and 1000 tokens, with a slightly lower MRR. That is why reranking is off by default.
+
+## Reranking
+
+`src/retrieval/rerank.ts` defines a `Reranker` (reorders candidates, never adds one) and
+`createRerankingRetriever()` (`src/answer/retrievers.ts`) turns any retriever into a two-stage one:
+fetch `RERANK_CANDIDATES` chunks, rerank, keep the top k. Set `RERANKER=lexical` to use it in the API.
+
+`LexicalReranker` is deterministic and makes no API calls. Its score is half the first-stage score
+(normalized by the best candidate) and half two signals BM25 ignores, weighted by IDF over the
+candidate list: how much of the question appears in a **single sentence** of the chunk (proximity),
+and how much appears in the chunk at all, both matched on 5-letter prefixes so "trocar" meets
+"troca". The weights were fixed before running the eval, not tuned on its 32 questions.
+
+## LLM eval (answers, refusals, hallucinations)
+
+`npm run eval:llm` needs `GEMINI_API_KEY`. It answers all 40 questions with Gemini over dense
+retrieval (600-token chunks, k = 5), with and without the lexical reranker, and scores them
+(`src/eval/answers.ts`):
+
+- refusals are scored from the answer status alone: refusing an unanswerable question is correct,
+  refusing a grounded one is a false refusal, and answering an unanswerable one is a hallucination;
+- answered grounded questions go to an LLM judge (`src/eval/gemini-judge.ts`, temperature 0, JSON
+  schema) that receives the question, the reference answer, the answer and the **full text** of the
+  cited chunks, and returns `correct` (matches the reference; for a trap, also rejects the false
+  premise) and `supported` (every claim is in the cited passages).
+
+Results go to `eval/resultados-llm.md`. They are **pending**: no key has been configured yet, so the
+file does not exist and no LLM number is published. CI does not run this eval (paid, non-deterministic
+model); it runs the harness's unit tests with a scripted judge instead. Without a key the script
+exits without writing anything.
 
 ## How answers are produced
 
@@ -163,8 +202,8 @@ retried with full-jitter exponential backoff, honoring `Retry-After`. Other 4xx 
    answer left with no valid citation becomes a refusal (`reason: "ungrounded"`). Every returned
    answer therefore cites a document, its page or sheet, and the chunk position.
 
-The fake provider proves the plumbing works offline; it says nothing about answer quality. Measuring
-a real model's accuracy, refusals and hallucinations is roadmap item 6.
+The fake provider proves the plumbing works offline; it says nothing about answer quality. A real
+model's accuracy, refusals and hallucinations are measured by `npm run eval:llm` (see above).
 
 ## License
 

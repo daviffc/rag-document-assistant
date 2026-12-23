@@ -2,6 +2,7 @@ import { chunkSegments, type ChunkOptions } from '../ingest/chunker.ts';
 import type { ParsedDocument, SourcedChunk } from '../ingest/types.ts';
 import { fold } from '../retrieval/analyzer.ts';
 import { Bm25Index } from '../retrieval/bm25.ts';
+import type { ScoredChunk } from '../retrieval/rerank.ts';
 import { isGrounded, type GroundedQuestion, type Question } from './questions.ts';
 
 export type CorpusChunk = SourcedChunk;
@@ -12,6 +13,14 @@ export interface RetrievalConfig {
   ks: number[];
   /** MRR only looks at the first `mrrCutoff` results. */
   mrrCutoff: number;
+  /**
+   * Optional second stage: BM25 returns `candidates` chunks and `rank` reorders them before the
+   * cut-offs are applied. Synchronous so the eval stays a plain function.
+   */
+  rerank?: {
+    candidates: number;
+    rank: (question: string, hits: readonly ScoredChunk[]) => ScoredChunk[];
+  };
 }
 
 export interface QuestionResult {
@@ -44,7 +53,7 @@ export function isRelevant(question: GroundedQuestion, chunk: CorpusChunk): bool
 }
 
 /**
- * Measures how well BM25 finds the chunk that holds each grounded question's evidence.
+ * Measures how well BM25 (optionally followed by a reranker) finds the chunk that holds each grounded question's evidence.
  * Fails loudly if some evidence string exists in no chunk at all, because then the question
  * (or the chunker) is broken and the numbers would be meaningless.
  */
@@ -65,10 +74,19 @@ export function evaluateRetrieval(
 
   const index = new Bm25Index(chunks, (chunk) => chunk.text);
   const depth = Math.max(config.mrrCutoff, ...config.ks);
+  const ranked = (question: string): CorpusChunk[] => {
+    if (config.rerank === undefined) return index.search(question, depth).map(({ item }) => item);
+    const hits = index
+      .search(question, Math.max(config.rerank.candidates, depth))
+      .map(({ item, score }) => ({ chunk: item, score }));
+    return config.rerank
+      .rank(question, hits)
+      .slice(0, depth)
+      .map(({ chunk }) => chunk);
+  };
   const perQuestion = grounded.map((question) => {
-    const hit = index.search(question.question, depth).find(({ item }) => isRelevant(question, item));
-    const rank = hit?.rank ?? null;
-    return { id: question.id, firstRelevantRank: rank };
+    const position = ranked(question.question).findIndex((chunk) => isRelevant(question, chunk));
+    return { id: question.id, firstRelevantRank: position === -1 ? null : position + 1 };
   });
 
   const recallAtK: Record<number, number> = {};
