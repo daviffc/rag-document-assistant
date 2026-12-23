@@ -4,6 +4,9 @@ import { z } from 'zod';
  * Runtime configuration, read once from environment variables and validated with Zod
  * so that a typo in the environment fails fast at startup instead of at the first request.
  */
+/** 24 random bytes in base64url are 32 characters; anything shorter is probably a placeholder. */
+export const MIN_API_KEY_LENGTH = 24;
+
 const ConfigSchema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
@@ -22,6 +25,19 @@ const ConfigSchema = z
     ANSWER_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
     RERANKER: z.enum(['none', 'lexical']).default('none'),
     RERANK_CANDIDATES: z.coerce.number().int().min(1).max(100).default(20),
+    API_KEYS: z
+      .string()
+      .optional()
+      .transform((value) => {
+        const keys = (value ?? '').split(',').map((key) => key.trim()).filter((key) => key !== '');
+        return keys.length === 0 ? undefined : keys;
+      })
+      .pipe(
+        z
+          .array(z.string().min(MIN_API_KEY_LENGTH, `each API key needs at least ${MIN_API_KEY_LENGTH} characters`))
+          .optional(),
+      ),
+    RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(60),
   })
   .refine((config) => config.AI_PROVIDER !== 'gemini' || config.GEMINI_API_KEY !== undefined, {
     message: 'GEMINI_API_KEY is required when AI_PROVIDER=gemini',

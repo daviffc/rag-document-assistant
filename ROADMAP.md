@@ -9,5 +9,7 @@ documentation, and only after CI is green.
 - [x] 4. AI providers behind one interface (deterministic fake + Gemini): embeddings, grounded answers with citations, refusal when the answer is not in the documents
 - [x] 5. PostgreSQL + pgvector store and HTTP API: upload documents, ask questions, list documents
 - [x] 6. Reranking and LLM-graded eval (answer accuracy, correct refusals, hallucinations; runs only with `GEMINI_API_KEY`)
-- [ ] 7. Packaging: Dockerfile, docker-compose (API + Postgres/pgvector), one-command quickstart, final README with eval table
-- [ ] 8. Study guide: `docs/SYSTEM-DESIGN.pt-BR.md`
+- [x] 7. Security: API-key authentication (Bearer or `X-API-Key`, several keys for rotation) and per-key rate limiting, with access-denied tests
+- [ ] 8. Observability: structured logs with a correlation id, Prometheus metrics, readiness vs. liveness checks
+- [ ] 9. Packaging: Dockerfile, docker-compose (API + Postgres/pgvector), one-command quickstart, image smoke test in CI, final README with eval table
+- [ ] 10. Study guide: `docs/SYSTEM-DESIGN.pt-BR.md`

@@ -21,6 +21,7 @@ docker run -d --name rag-db -p 5432:5432 \
 
 npm ci
 npm test                                                   # no database or API key needed
+export API_KEYS=$(node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")
 DATABASE_URL=postgres://rag:rag@localhost:5432/rag npm run dev   # http://localhost:3000
 ```
 
@@ -36,14 +37,17 @@ automatically when the server starts.
 | `GET /documents` | List indexed documents, newest first. |
 | `GET /documents/:id` / `DELETE /documents/:id` | Read or delete one document (its chunks go with it). |
 | `POST /questions` | `{ "question": "...", "k": 5 }` (`k` optional, 1 to 20): a cited answer or a refusal. |
-| `GET /health` | Service status, AI provider and database reachability. |
+| `GET /health` | Service status, AI provider and database reachability. Public: no API key needed. |
+
+Every route except `/health` needs an API key (see [Authentication](#authentication-and-rate-limits)).
 
 Example with the fictitious compressor manual and the offline `fake` provider (real output, `id`
 and timestamps will differ):
 
 ```bash
-curl -F file=@data/corpus/ventura-vx30-compressor.pdf http://localhost:3000/documents
-curl -H 'content-type: application/json' \
+curl -H "Authorization: Bearer $API_KEYS" \
+  -F file=@data/corpus/ventura-vx30-compressor.pdf http://localhost:3000/documents
+curl -H "Authorization: Bearer $API_KEYS" -H 'content-type: application/json' \
   -d '{"question": "Quando trocar o óleo lubrificante?", "k": 3}' http://localhost:3000/questions
 ```
 
@@ -67,9 +71,33 @@ A question the documents do not cover gets
 `{"status": "refused", "answer": "The provided documents do not contain the answer to this question.", "citations": [], "reason": "not_in_documents"}`.
 
 Errors always have the shape `{ "error": "<code>", "message": "..." }`: `missing_file` (400),
-`invalid_request` (400), `document_not_found` (404), `file_too_large` (413, limit `MAX_UPLOAD_MB`),
-`unsupported_format` and `multipart_required` (415), `corrupt_document` and `empty_document` (422),
-`ai_provider_error` (502) and `ai_provider_unavailable` (503, after the provider's retries).
+`invalid_request` (400), `missing_api_key` and `invalid_api_key` (401), `document_not_found` (404),
+`file_too_large` (413, limit `MAX_UPLOAD_MB`), `unsupported_format` and `multipart_required` (415),
+`corrupt_document` and `empty_document` (422), `rate_limited` (429), `ai_provider_error` (502) and
+`ai_provider_unavailable` (503, after the provider's retries).
+
+## Authentication and rate limits
+
+[`src/http/auth.ts`](src/http/auth.ts) protects every route except `/health`:
+
+- Clients send a key as `Authorization: Bearer <key>` or `X-API-Key: <key>`. Accepted keys come from
+  `API_KEYS` (comma-separated, at least 24 characters each); the server refuses to start without it.
+  Several keys allow rotation without downtime: add the new key, move the clients, remove the old one.
+- The check runs in Fastify's `onRequest` hook, before the body is read, so a request without a valid
+  key never reaches the parser, the database or the AI provider. It answers `401` with
+  `WWW-Authenticate: Bearer`.
+- Keys are compared as SHA-256 digests with `crypto.timingSafeEqual`, against every configured key,
+  so response time does not leak how much of a guess was right. Logs only ever show a 12-character
+  id derived from the digest, never the key.
+- Each key gets `RATE_LIMIT_PER_MINUTE` requests per minute (default 60) through
+  [`@fastify/rate-limit`](https://github.com/fastify/fastify-rate-limit). Past the limit the API answers
+  `429 rate_limited` with `Retry-After`; every response carries `X-RateLimit-Limit` and
+  `X-RateLimit-Remaining`. Requests rejected by the key check do not use up a key's budget.
+
+Known limits: the counters live in the memory of one process, so with N replicas a key gets up to N
+times its limit (a shared store such as Redis would fix that); a key cannot be scoped to read-only
+use; and there is no per-IP limit on rejected keys, which relies on keys being long random strings
+that cannot be guessed.
 
 ## Storage: PostgreSQL + pgvector
 

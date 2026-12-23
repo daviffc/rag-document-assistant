@@ -9,6 +9,12 @@ async function main(): Promise<void> {
   if (config.DATABASE_URL === undefined) {
     throw new ConfigError(['DATABASE_URL: required to start the API (PostgreSQL with the pgvector extension)']);
   }
+  if (config.API_KEYS === undefined) {
+    throw new ConfigError([
+      'API_KEYS: required to start the API (comma-separated). Generate one with: ' +
+        `node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"`,
+    ]);
+  }
 
   const db = createPgClient({ connectionString: config.DATABASE_URL });
   const provider = createAiProvider(config);
