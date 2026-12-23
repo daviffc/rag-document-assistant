@@ -47,3 +47,29 @@ jobs:
       - name: Retrieval eval is up to date
         run: npm run eval -- --check
       - run: npm run build
+
+  docker-smoke:
+    # Builds the image, starts it with PostgreSQL/pgvector through the same one-command quickstart a
+    # user runs, and exercises the running container over HTTP.
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Start the stack with the quickstart script
+        run: ./scripts/quickstart.sh
+      - name: Smoke test the running container
+        run: |
+          API_KEY=$(sed -n 's/^API_KEYS=\([^,]*\).*/\1/p' .env)
+          echo "::add-mask::$API_KEY"
+          BASE_URL=http://localhost:3000 API_KEY="$API_KEY" node scripts/smoke.ts
+      - name: Container runs as a non-root user
+        run: test "$(docker compose exec -T api id -u)" != "0"
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
