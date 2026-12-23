@@ -13,7 +13,7 @@ deterministic fake provider keeps tests and CI offline and free, and Gemini is u
 ## Run locally (current state)
 
 The API needs PostgreSQL with the [pgvector](https://github.com/pgvector/pgvector) extension.
-Until the docker-compose quickstart lands (roadmap item 7), start one with Docker:
+Until the docker-compose quickstart lands (roadmap item 9), start one with Docker:
 
 ```bash
 docker run -d --name rag-db -p 5432:5432 \
@@ -37,9 +37,12 @@ automatically when the server starts.
 | `GET /documents` | List indexed documents, newest first. |
 | `GET /documents/:id` / `DELETE /documents/:id` | Read or delete one document (its chunks go with it). |
 | `POST /questions` | `{ "question": "...", "k": 5 }` (`k` optional, 1 to 20): a cited answer or a refusal. |
-| `GET /health` | Service status, AI provider and database reachability. Public: no API key needed. |
+| `GET /health/ready` (alias `GET /health`) | Readiness: AI provider, reranker and database reachability; `503` while the database is down. |
+| `GET /health/live` | Liveness: the process is serving. Does not check the database, so an outage does not get the container restarted. |
+| `GET /metrics` | Prometheus metrics (see [Observability](#observability)). |
 
-Every route except `/health` needs an API key (see [Authentication](#authentication-and-rate-limits)).
+The health and metrics routes are public; every other route needs an API key (see
+[Authentication](#authentication-and-rate-limits)).
 
 Example with the fictitious compressor manual and the offline `fake` provider (real output, `id`
 and timestamps will differ):
@@ -98,6 +101,42 @@ Known limits: the counters live in the memory of one process, so with N replicas
 times its limit (a shared store such as Redis would fix that); a key cannot be scoped to read-only
 use; and there is no per-IP limit on rejected keys, which relies on keys being long random strings
 that cannot be guessed.
+
+## Observability
+
+- **Structured logs.** Fastify logs through [pino](https://getpino.io): one JSON object per line on
+  stdout, level set by `LOG_LEVEL`. Every line written while handling a request carries `reqId`, and
+  after authentication also `apiKeyId` (a 12-character id derived from the key, never the key).
+  Uploads log the document id, format and chunk count; questions log the outcome and number of
+  citations but **not the question text**, which may hold personal or confidential data.
+- **Correlation id.** `reqId` is the caller's `X-Request-Id` when it is short and plain
+  (`[A-Za-z0-9._:-]{1,64}`, so it cannot inject fake log lines), otherwise a new UUID. The API returns
+  it in the `X-Request-Id` response header, including on `401` and `429`, so a client can quote it and
+  the matching log lines are one search away
+  ([`src/observability/request-id.ts`](src/observability/request-id.ts)).
+- **Metrics.** `GET /metrics` serves the Prometheus text format from
+  [`src/observability/metrics.ts`](src/observability/metrics.ts), using
+  [prom-client](https://github.com/siimon/prom-client) with its own registry:
+
+  | Metric | Type | Labels |
+  | --- | --- | --- |
+  | `http_request_duration_seconds` | histogram | `method`, `route` (the pattern, e.g. `/documents/:id`; `unmatched` for 404s), `status_code` |
+  | `rag_ai_request_duration_seconds` | histogram | `provider`, `operation` (`embed_document`, `embed_query`, `draft_answer`), `outcome` (`success`, `error`) |
+  | `rag_answers_total` | counter | `status` (`answered`, `refused`), `reason` (`none`, `no_passages`, `not_in_documents`, `ungrounded`) |
+  | `rag_documents_uploaded_total` | counter | `format`, `result` (`created`, `duplicate`) |
+  | `process_*`, `nodejs_*` | various | Node.js defaults: CPU, memory, event-loop lag, GC |
+
+  Labels only take values from fixed sets or route patterns, so clients cannot create unbounded
+  time series. AI latency is measured by wrapping the provider (`instrumentProvider`, a decorator), so
+  neither provider knows about metrics. The refusal rate (`rag_answers_total` by `reason`) is the
+  number to watch after changing the model, chunking or reranker.
+- **Health.** Liveness and readiness are separate (table above), the usual split for orchestrators:
+  restart a stuck process, but only stop routing traffic to one whose database is down.
+
+`/metrics` has no key so Prometheus can scrape it; expose it only on the internal network (a
+reverse proxy in front of the API should not route it). No
+OpenTelemetry tracing: the API is one process, and the correlation id plus the AI latency histogram
+already show where a request spent its time.
 
 ## Storage: PostgreSQL + pgvector
 

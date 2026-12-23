@@ -6,6 +6,7 @@ import { AiProviderError, type AiProvider } from '../ai/types.ts';
 import { addDocument, createPgVectorRetriever } from '../documents/service.ts';
 import type { DocumentStore } from '../documents/store.ts';
 import { IngestionError, type IngestionErrorCode } from '../ingest/errors.ts';
+import type { Metrics } from '../observability/metrics.ts';
 import type { Reranker } from '../retrieval/rerank.ts';
 
 export interface ApiServices {
@@ -22,6 +23,8 @@ export interface ApiOptions extends ApiServices {
   reranker?: Reranker;
   /** Chunks fetched from pgvector before reranking. Ignored without a reranker. Default 20. */
   rerankCandidates?: number;
+  /** Business counters (answers by outcome, uploads by format). Optional so unit tests can skip it. */
+  metrics?: Metrics;
 }
 
 /** Every error response has this shape, so clients can switch on `error`. */
@@ -104,6 +107,11 @@ export async function registerApiRoutes(app: FastifyInstance, options: ApiOption
     if (filename === '') return sendError(reply, 400, 'missing_filename', 'The uploaded file has no name.');
 
     const { document, created } = await addDocument(store, provider, filename, content);
+    options.metrics?.documents.inc({ format: document.format, result: created ? 'created' : 'duplicate' });
+    request.log.info(
+      { documentId: document.id, format: document.format, chunkCount: document.chunkCount, duplicate: !created },
+      'document uploaded',
+    );
     return reply.code(created ? 201 : 200).send({ ...document, duplicate: !created });
   });
 
@@ -137,7 +145,12 @@ export async function registerApiRoutes(app: FastifyInstance, options: ApiOption
     },
     async (request) => {
       const { question, k = options.defaultTopK } = request.body;
-      return answerQuestion(question, { retriever, provider, k });
+      const result = await answerQuestion(question, { retriever, provider, k });
+      const reason = result.status === 'refused' ? result.reason : 'none';
+      options.metrics?.answers.inc({ status: result.status, reason });
+      // The question text is not logged: it may contain personal or confidential data.
+      request.log.info({ status: result.status, reason, k, citations: result.citations.length }, 'question answered');
+      return result;
     },
   );
 }

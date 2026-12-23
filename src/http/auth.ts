@@ -54,6 +54,10 @@ export async function registerAuth(app: FastifyInstance, options: AuthOptions): 
       return unauthorized(reply, 'invalid_api_key', 'The API key is not valid.');
     }
     request.apiKeyId = match.id;
+    // Every later log line of this request says which key made it.
+    // Fastify logs "request completed" through reply.log, so both get the same child logger.
+    request.log = request.log.child({ apiKeyId: match.id });
+    reply.log = request.log;
   });
 
   await app.register(rateLimit, {
