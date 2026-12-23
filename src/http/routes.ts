@@ -73,6 +73,9 @@ export async function registerApiRoutes(app: FastifyInstance, options: ApiOption
         ? sendError(reply, 503, 'ai_provider_unavailable', 'The AI provider is unavailable, try again later.')
         : sendError(reply, 502, 'ai_provider_error', 'The AI provider returned an error.');
     }
+    if (error.statusCode === 429) {
+      return sendError(reply, 429, 'rate_limited', error.message);
+    }
     if (error.validation !== undefined) {
       return sendError(reply, 400, 'invalid_request', error.message);
     }

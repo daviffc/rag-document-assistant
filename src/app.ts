@@ -1,8 +1,12 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { Config } from './config.ts';
 import type { SqlClient } from './db/client.ts';
+import { registerAuth } from './http/auth.ts';
 import { registerApiRoutes, type ApiServices } from './http/routes.ts';
 import { LexicalReranker } from './retrieval/rerank.ts';
+
+/** Served without an API key, for load balancers and orchestrators. */
+export const PUBLIC_PATHS = ['/health'];
 
 export interface AppOptions {
   config: Config;
@@ -36,6 +40,15 @@ export async function buildApp({ config, services }: AppOptions): Promise<Fastif
   });
 
   if (services !== undefined) {
+    // Without API_KEYS the routes stay open: only tests build the app that way, because
+    // src/server.ts refuses to start without keys.
+    if (config.API_KEYS !== undefined) {
+      await registerAuth(app, {
+        apiKeys: config.API_KEYS,
+        rateLimitPerMinute: config.RATE_LIMIT_PER_MINUTE,
+        publicPaths: PUBLIC_PATHS,
+      });
+    }
     await registerApiRoutes(app, {
       store: services.store,
       provider: services.provider,
