@@ -28,6 +28,7 @@ services:
       DATABASE_URL: postgres://rag:rag@db:5432/rag
       API_KEYS: ${API_KEYS:?API_KEYS is not set. Run ./scripts/quickstart.sh or see .env.example}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-60}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       AI_PROVIDER: ${AI_PROVIDER:-fake}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       RERANKER: ${RERANKER:-none}

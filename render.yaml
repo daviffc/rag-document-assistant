@@ -1,0 +1,34 @@
+# Render Blueprint for a public demo: the API (built from the Dockerfile) and a PostgreSQL database.
+# Create it from the Render dashboard: New > Blueprint > pick this repository. See docs/deploy.md.
+services:
+  - type: web
+    name: rag-document-assistant
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    # Liveness, as in the Dockerfile: a database outage must not make Render restart the API.
+    healthCheckPath: /health/live
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rag-db
+          property: connectionString
+      # Random 256-bit values created on the first deploy; read them in the service's Environment tab.
+      - key: API_KEYS
+        generateValue: true
+      # The demo has a public URL, so /metrics needs its own token (see README, Observability).
+      - key: METRICS_TOKEN
+        generateValue: true
+      # The offline provider: the demo costs nothing and needs no key. Switch to gemini in the dashboard.
+      - key: AI_PROVIDER
+        value: fake
+      - key: RATE_LIMIT_PER_MINUTE
+        value: '30'
+      - key: MAX_UPLOAD_MB
+        value: '10'
+
+databases:
+  - name: rag-db
+    plan: free
+    databaseName: rag
+    user: rag

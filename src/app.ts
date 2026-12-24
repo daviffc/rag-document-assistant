@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import type { Config } from './config.ts';
 import type { SqlClient } from './db/client.ts';
-import { registerAuth } from './http/auth.ts';
+import { findKey, readBearerToken, registerAuth, toKnownKey } from './http/auth.ts';
 import { registerApiRoutes, type ApiServices } from './http/routes.ts';
 import { instrumentProvider, Metrics } from './observability/metrics.ts';
 import { REQUEST_ID_HEADER, resolveRequestId } from './observability/request-id.ts';
@@ -9,7 +9,8 @@ import { LexicalReranker } from './retrieval/rerank.ts';
 
 /**
  * Served without an API key: health checks for load balancers and orchestrators, and metrics for
- * Prometheus. Expose `/metrics` only on the internal network (see the README).
+ * Prometheus. `/metrics` is open unless `METRICS_TOKEN` is set; without a token, expose it only on
+ * the internal network (see the README and docs/deploy.md).
  */
 export const PUBLIC_PATHS = ['/health', '/health/live', '/health/ready', '/metrics'];
 
@@ -75,7 +76,20 @@ export async function buildApp({ config, services, metrics = new Metrics(), logS
   app.get('/health/ready', readiness);
   app.get('/health', readiness);
 
-  app.get('/metrics', async (_request, reply) => reply.type(metrics.contentType).send(await metrics.render()));
+  // A separate token, not an API key: Prometheus gets read access to metrics and nothing else.
+  const metricsToken = config.METRICS_TOKEN === undefined ? undefined : [toKnownKey(config.METRICS_TOKEN)];
+  app.get('/metrics', async (request, reply) => {
+    if (metricsToken !== undefined) {
+      const presented = readBearerToken(request.headers.authorization);
+      if (presented === undefined || findKey(metricsToken, presented) === undefined) {
+        return reply
+          .code(401)
+          .header('www-authenticate', 'Bearer')
+          .send({ error: 'invalid_metrics_token', message: 'Send the metrics token in "Authorization: Bearer <token>".' });
+      }
+    }
+    return reply.type(metrics.contentType).send(await metrics.render());
+  });
 
   if (services !== undefined) {
     // Without API_KEYS the routes stay open: only tests build the app that way, because

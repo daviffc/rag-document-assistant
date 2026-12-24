@@ -16,6 +16,13 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ RERANK_CANDIDATES: '0' })).toThrow(ConfigError);
   });
 
+  it('treats an empty METRICS_TOKEN as unset and rejects a short one', () => {
+    expect(loadConfig({}).METRICS_TOKEN).toBeUndefined();
+    expect(loadConfig({ METRICS_TOKEN: '  ' }).METRICS_TOKEN).toBeUndefined();
+    expect(loadConfig({ METRICS_TOKEN: 'metrics-token-0123456789abcdef' }).METRICS_TOKEN).toBe('metrics-token-0123456789abcdef');
+    expect(() => loadConfig({ METRICS_TOKEN: 'short' })).toThrow(ConfigError);
+  });
+
   it('coerces the port from a string', () => {
     expect(loadConfig({ PORT: '8080' }).PORT).toBe(8080);
   });

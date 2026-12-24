@@ -38,6 +38,16 @@ const ConfigSchema = z
           .optional(),
       ),
     RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(60),
+    /**
+     * When set, `GET /metrics` needs `Authorization: Bearer <METRICS_TOKEN>`. Leave it unset only when
+     * the port is reachable from the internal network alone (as in docker-compose.yml); set it on any
+     * deployment with a public URL.
+     */
+    METRICS_TOKEN: z
+      .string()
+      .optional()
+      .transform((value) => (value === undefined || value.trim() === '' ? undefined : value.trim()))
+      .pipe(z.string().min(MIN_API_KEY_LENGTH, `METRICS_TOKEN needs at least ${MIN_API_KEY_LENGTH} characters`).optional()),
   })
   .refine((config) => config.AI_PROVIDER !== 'gemini' || config.GEMINI_API_KEY !== undefined, {
     message: 'GEMINI_API_KEY is required when AI_PROVIDER=gemini',

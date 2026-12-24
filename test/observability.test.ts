@@ -163,6 +163,28 @@ describe('logs, metrics and health checks over HTTP', () => {
     }
   });
 
+  it('requires the metrics token on /metrics when METRICS_TOKEN is set, and accepts no API key there', async () => {
+    const token = 'metrics-token-0123456789abcdef';
+    app = await buildApp({ config: loadConfig({ LOG_LEVEL: 'silent', API_KEYS: KEY, METRICS_TOKEN: token }) });
+
+    const anonymous = await app.inject({ method: 'GET', url: '/metrics' });
+    expect(anonymous.statusCode).toBe(401);
+    expect(anonymous.headers['www-authenticate']).toBe('Bearer');
+    expect(anonymous.json()).toMatchObject({ error: 'invalid_metrics_token' });
+
+    for (const authorization of [`Bearer ${KEY}`, `Bearer ${token}x`, `Basic ${token}`]) {
+      const refused = await app.inject({ method: 'GET', url: '/metrics', headers: { authorization } });
+      expect(refused.statusCode).toBe(401);
+    }
+
+    const allowed = await app.inject({ method: 'GET', url: '/metrics', headers: { authorization: `Bearer ${token}` } });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.body).toContain('http_request_duration_seconds');
+
+    // Health checks stay public: load balancers send no credentials.
+    expect((await app.inject({ method: 'GET', url: '/health/live' })).statusCode).toBe(200);
+  });
+
   it('includes Node.js process metrics by default', async () => {
     app = await buildApp({ config: loadConfig({ LOG_LEVEL: 'silent' }) });
     const response = await app.inject({ method: 'GET', url: '/metrics' });
