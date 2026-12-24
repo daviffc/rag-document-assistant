@@ -48,6 +48,37 @@ jobs:
         run: npm run eval -- --check
       - run: npm run build
 
+  bench:
+    # Vector search benchmark against a real PostgreSQL + pgvector server: insert rate, latency and
+    # HNSW recall. The table goes to the job summary and to check-run annotations.
+    needs: build
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: rag
+          POSTGRES_PASSWORD: rag
+          POSTGRES_DB: rag_bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rag -d rag_bench"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Vector search benchmark
+        env:
+          BENCH_DATABASE_URL: postgres://rag:rag@localhost:5432/rag_bench
+        run: npm run bench:vector -- --sizes 10000,50000 --queries 200
+
   docker-smoke:
     # Builds the image, starts it with PostgreSQL/pgvector through the same one-command quickstart a
     # user runs, and exercises the running container over HTTP.

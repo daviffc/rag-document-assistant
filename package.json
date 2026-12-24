@@ -19,7 +19,8 @@
     "test:watch": "vitest",
     "corpus": "node scripts/build-corpus.ts",
     "eval": "node eval/run.ts",
-    "eval:llm": "node eval/llm.ts"
+    "eval:llm": "node eval/llm.ts",
+    "bench:vector": "node scripts/bench-vector-search.ts"
   },
   "repository": {
     "type": "git",
