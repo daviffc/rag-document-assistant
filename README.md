@@ -209,6 +209,31 @@ pgvector) in-process, so `npm test` needs no database. CI additionally runs the 
 real `pgvector/pgvector:pg17` service container, and checks that pgvector returns the same top results
 as the in-memory reference index on the fictitious corpus.
 
+## Vector search benchmark
+
+[`scripts/bench-vector-search.ts`](scripts/bench-vector-search.ts) (`npm run bench:vector`) measures
+what the HNSW index buys on the API's own search path. For each table size it builds the real schema
+(`migrate` + `ensureVectorIndex`), inserts synthetic 768-dimensional embeddings through
+`DocumentStore.insert` with the index already present, and runs the same queries through
+`DocumentStore.search` in four modes: exact (index scans off, PostgreSQL compares every row) and HNSW
+with `hnsw.ef_search` = 40 (pgvector's default), 100 and 200. It reports insert rows/s, client-side
+p50/p95 latency, recall@20 of each HNSW setting against the exact result, and which plan PostgreSQL
+chose. It fails if the exact mode touches the index, or if at the largest size the default setting
+does not use it, because then the index would not be serving the API's query.
+
+```bash
+# needs a scratch PostgreSQL + pgvector database: its tables are dropped
+BENCH_DATABASE_URL=postgres://rag:rag@localhost:5432/rag_bench npm run bench:vector
+npm run bench:vector -- --sizes 10000,50000 --queries 200 --dims 768 --k 20 --ef-search 40,100,200
+```
+
+The `bench` job in CI runs it against a `pgvector/pgvector:pg17` service container with 10 000 and
+50 000 rows and publishes the table in the job summary and as check-run annotations.
+
+Limits: the vectors are synthetic (200 clusters, fixed seed), so recall on real embeddings can be
+lower; latency includes the client round trip on a shared CI runner, so compare modes within one run,
+not across runs. The CI numbers and the decision taken from them are not in this README yet.
+
 ## How documents are ingested
 
 `src/ingest/` turns an uploaded file into citable chunks:

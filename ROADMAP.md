@@ -13,7 +13,8 @@ documentation, and only after CI is green.
 - [x] 8. Observability: structured logs with a correlation id, Prometheus metrics, readiness vs. liveness checks
 - [x] 9. Packaging: Dockerfile, docker-compose (API + Postgres/pgvector), one-command quickstart, image smoke test in CI, final README with eval table (the LLM-graded table stays pending until a `GEMINI_API_KEY` is available)
 - [x] 10. Demo deployment: Render Blueprint (`render.yaml`), `docs/deploy.md`, optional `METRICS_TOKEN` so `/metrics` can sit behind a public URL
-- [ ] 11. Study guide: `docs/SYSTEM-DESIGN.pt-BR.md`
+- [ ] 11. Performance: vector search benchmark (`npm run bench:vector`, `bench` CI job against real PostgreSQL + pgvector) — script and CI job done; publish the CI numbers and the decision on `hnsw.ef_search`
+- [ ] 12. Study guide: `docs/SYSTEM-DESIGN.pt-BR.md`
 
 Not applicable: OpenTelemetry tracing. The API is a single process whose only outbound calls are
 PostgreSQL and the AI provider; the correlation id in logs plus the per-call AI latency histogram

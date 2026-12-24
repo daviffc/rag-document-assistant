@@ -134,17 +134,7 @@ export class DocumentStore {
     if (k <= 0) return [];
     const dimensions = query.length;
     if (!Number.isInteger(dimensions) || dimensions < 1) throw new Error('query vector is empty');
-    const cast = `vector(${dimensions})`;
-    const rows = await this.db.query<ChunkRow>(
-      `SELECT d.filename, c.chunk_index, c.text, c.token_count, c.location,
-              1 - (c.embedding::${cast} <=> $1::${cast}) AS score
-       FROM chunks c
-       JOIN documents d ON d.id = c.document_id
-       WHERE c.embedding_model = $2
-       ORDER BY c.embedding::${cast} <=> $1::${cast}
-       LIMIT $3`,
-      [toVectorLiteral(query), embeddingModel, k],
-    );
+    const rows = await this.db.query<ChunkRow>(vectorSearchSql(dimensions), [toVectorLiteral(query), embeddingModel, k]);
     return rows.map((row) => ({
       score: Number(row.score),
       chunk: {
@@ -187,6 +177,22 @@ async function insertChunks(tx: SqlExecutor, documentId: string, document: NewDo
 }
 
 /** pgvector's text format, `[0.1,0.2,...]`. NaN or Infinity would be rejected by PostgreSQL anyway. */
+/**
+ * The similarity query behind `DocumentStore.search`. Parameters: $1 query vector literal,
+ * $2 embedding model, $3 k. Exported so the benchmark can EXPLAIN the exact SQL the API runs.
+ */
+export function vectorSearchSql(dimensions: number): string {
+  if (!Number.isInteger(dimensions) || dimensions < 1) throw new Error('dimensions must be a positive integer');
+  const cast = `vector(${dimensions})`;
+  return `SELECT d.filename, c.chunk_index, c.text, c.token_count, c.location,
+              1 - (c.embedding::${cast} <=> $1::${cast}) AS score
+       FROM chunks c
+       JOIN documents d ON d.id = c.document_id
+       WHERE c.embedding_model = $2
+       ORDER BY c.embedding::${cast} <=> $1::${cast}
+       LIMIT $3`;
+}
+
 export function toVectorLiteral(vector: readonly number[]): string {
   for (const value of vector) {
     if (!Number.isFinite(value)) throw new Error('vector contains a non-finite value');
