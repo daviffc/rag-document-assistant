@@ -8,12 +8,14 @@
  * Every check prints one line; the first failure exits with code 1. Uploading the same file twice is
  * fine (the API answers 200 with "duplicate": true), so the script can run against a warm database.
  * The expected answers assume AI_PROVIDER=fake, the deterministic provider used in CI.
+ * Set METRICS_TOKEN when the deployment protects /metrics with one (see docs/deploy.md).
  */
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const baseUrl = (process.env.BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const apiKey = process.env.API_KEY ?? '';
+const metricsToken = process.env.METRICS_TOKEN ?? '';
 const manualPath = new URL('../data/corpus/ventura-vx30-compressor.pdf', import.meta.url);
 
 class SmokeFailure extends Error {}
@@ -95,7 +97,8 @@ async function main(): Promise<void> {
     refused.body,
   );
 
-  const metrics = await call('/metrics', {}, false);
+  const metricsHeaders: Record<string, string> = metricsToken === '' ? {} : { authorization: `Bearer ${metricsToken}` };
+  const metrics = await call('/metrics', { headers: metricsHeaders }, false);
   check(
     metrics.status === 200 && metrics.text.includes('rag_answers_total{status="answered"'),
     'GET /metrics exposes rag_answers_total',

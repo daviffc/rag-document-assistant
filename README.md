@@ -52,6 +52,12 @@ flowchart LR
   `401` without a key, upload, a cited answer, a refusal and `/metrics`. The same script can check any
   deployment: `BASE_URL=... API_KEY=... node scripts/smoke.ts`.
 
+### Deploying a demo
+
+[`render.yaml`](render.yaml) is a Render Blueprint for the API and its database, with generated
+secrets and the offline provider. Steps, settings and free-plan limits are in
+[docs/deploy.md](docs/deploy.md).
+
 ### Without Docker
 
 ```bash
@@ -77,7 +83,7 @@ automatically when the server starts.
 | `GET /health/live` | Liveness: the process is serving. Does not check the database, so an outage does not get the container restarted. |
 | `GET /metrics` | Prometheus metrics (see [Observability](#observability)). |
 
-The health and metrics routes are public; every other route needs an API key (see
+The health routes are public and `/metrics` needs only `METRICS_TOKEN` when one is set; every other route needs an API key (see
 [Authentication](#authentication-and-rate-limits)).
 
 Example with the fictitious compressor manual and the offline `fake` provider (real output, `id`
@@ -169,8 +175,10 @@ that cannot be guessed.
 - **Health.** Liveness and readiness are separate (table above), the usual split for orchestrators:
   restart a stuck process, but only stop routing traffic to one whose database is down.
 
-`/metrics` has no key so Prometheus can scrape it; expose it only on the internal network (a
-reverse proxy in front of the API should not route it). No
+`/metrics` takes no API key, so Prometheus can scrape it without access to documents. By default it
+is open, for setups where only the internal network reaches the port (as in `docker-compose.yml`).
+On a public URL set `METRICS_TOKEN`: `/metrics` then answers `401` unless the request carries
+`Authorization: Bearer <METRICS_TOKEN>`, a separate secret that grants nothing else. No
 OpenTelemetry tracing: the API is one process, and the correlation id plus the AI latency histogram
 already show where a request spent its time.
 

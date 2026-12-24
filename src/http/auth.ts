@@ -99,12 +99,17 @@ export function toKnownKey(key: string): KnownKey {
   return { digest: sha256(key), id: apiKeyId(key) };
 }
 
+/** The token of an `Authorization: Bearer <token>` header, or undefined for any other value. */
+export function readBearerToken(authorization: string | undefined): string | undefined {
+  if (authorization === undefined) return undefined;
+  const [scheme, value] = authorization.split(' ', 2);
+  if (scheme?.toLowerCase() === 'bearer' && value !== undefined && value.trim() !== '') return value.trim();
+  return undefined;
+}
+
 function readPresentedKey(request: FastifyRequest): string | undefined {
-  const authorization = request.headers.authorization;
-  if (authorization !== undefined) {
-    const [scheme, value] = authorization.split(' ', 2);
-    if (scheme?.toLowerCase() === 'bearer' && value !== undefined && value.trim() !== '') return value.trim();
-  }
+  const bearer = readBearerToken(request.headers.authorization);
+  if (bearer !== undefined) return bearer;
   const header = request.headers['x-api-key'];
   if (typeof header === 'string' && header.trim() !== '') return header.trim();
   return undefined;
