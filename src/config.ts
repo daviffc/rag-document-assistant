@@ -25,6 +25,8 @@ const ConfigSchema = z
     ANSWER_TOP_K: z.coerce.number().int().min(1).max(20).default(5),
     RERANKER: z.enum(['none', 'lexical']).default('none'),
     RERANK_CANDIDATES: z.coerce.number().int().min(1).max(100).default(20),
+    /** HNSW search breadth (`hnsw.ef_search`); 100 was chosen from the vector search benchmark. */
+    VECTOR_EF_SEARCH: z.coerce.number().int().min(1).max(1_000).default(100),
     API_KEYS: z
       .string()
       .optional()

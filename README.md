@@ -230,9 +230,38 @@ npm run bench:vector -- --sizes 10000,50000 --queries 200 --dims 768 --k 20 --ef
 The `bench` job in CI runs it against a `pgvector/pgvector:pg17` service container with 10 000 and
 50 000 rows and publishes the table in the job summary and as check-run annotations.
 
+Result of the `bench` job on commit `54e177a` (PostgreSQL 17.12, pgvector 1.0.0, Node.js 22.24.0,
+4 vCPU GitHub runner; 768 dimensions, 200 queries after 10 warm-up, k = 20):
+
+| Rows | Mode | Plan | p50 (ms) | p95 (ms) | Recall@20 vs exact |
+| --- | --- | --- | --- | --- | --- |
+| 10 000 | exact (no index) | sequential scan | 44.40 | 45.33 | — |
+| 10 000 | HNSW, ef_search = 40 | HNSW index | 1.07 | 1.22 | 100.0% |
+| 10 000 | HNSW, ef_search = 100 | HNSW index | 1.69 | 1.98 | 100.0% |
+| 10 000 | HNSW, ef_search = 200 | HNSW index | 2.57 | 2.90 | 100.0% |
+| 50 000 | exact (no index) | sequential scan | 260.29 | 265.97 | — |
+| 50 000 | HNSW, ef_search = 40 | HNSW index | 1.74 | 2.67 | 97.7% |
+| 50 000 | HNSW, ef_search = 100 | HNSW index | 1.92 | 2.73 | 99.9% |
+| 50 000 | HNSW, ef_search = 200 | HNSW index | 2.18 | 2.94 | 99.9% |
+
+Inserts ran at 581 rows/s (10 000) and 611 rows/s (50 000) with the index present, one transaction
+per 500-chunk document.
+
+What was decided from it:
+
+- **Keep the HNSW index.** Exact search grows with the table (44 ms at 10 000 rows, 260 ms at 50 000);
+  the index stays around 2 ms.
+- **`hnsw.ef_search` = 100 by default** (`VECTOR_EF_SEARCH`). At 50 000 rows pgvector's default of 40
+  missed 2.3% of the true top 20; 100 missed 0.1% for 0.18 ms more at p50. 200 bought no extra recall.
+  `DocumentStore.search` sets it with `set_config(..., true)` inside the search transaction, so it never
+  leaks to other queries on the pooled connection.
+- **ef_search is raised to k when k is larger.** An HNSW scan returns at most `ef_search` rows, so with
+  the default of 40, `RERANK_CANDIDATES=100` would have returned about 40 candidates without an error.
+
 Limits: the vectors are synthetic (200 clusters, fixed seed), so recall on real embeddings can be
 lower; latency includes the client round trip on a shared CI runner, so compare modes within one run,
-not across runs. The CI numbers and the decision taken from them are not in this README yet.
+not across runs. The numbers above were measured before the store set `ef_search` itself; the job now
+measures the store's own path, including that extra statement.
 
 ## How documents are ingested
 

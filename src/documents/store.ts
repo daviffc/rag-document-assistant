@@ -52,12 +52,33 @@ const CHUNK_INSERT_BATCH = 500;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Default HNSW search breadth. pgvector's own default is 40; the benchmark in
+ * `scripts/bench-vector-search.ts` measured recall@20 of 97.7% at 40 and 99.9% at 100 on 50 000
+ * rows, for about 0.2 ms more at p50 (see "Vector search benchmark" in the README).
+ */
+export const DEFAULT_EF_SEARCH = 100;
+
+/** pgvector rejects `hnsw.ef_search` above 1000. */
+export const MAX_EF_SEARCH = 1000;
+
+export interface DocumentStoreOptions {
+  /** `hnsw.ef_search` for similarity searches, 1 to 1000. Raised to k when a search asks for more rows. */
+  efSearch?: number;
+}
+
 /** PostgreSQL persistence for documents, chunks and their embeddings (pgvector). */
 export class DocumentStore {
   private readonly db: SqlClient;
+  private readonly efSearch: number;
 
-  constructor(db: SqlClient) {
+  constructor(db: SqlClient, options: DocumentStoreOptions = {}) {
+    const efSearch = options.efSearch ?? DEFAULT_EF_SEARCH;
+    if (!Number.isInteger(efSearch) || efSearch < 1 || efSearch > MAX_EF_SEARCH) {
+      throw new Error(`efSearch must be an integer from 1 to ${MAX_EF_SEARCH}`);
+    }
     this.db = db;
+    this.efSearch = efSearch;
   }
 
   /**
@@ -129,12 +150,21 @@ export class DocumentStore {
    * Top-k chunks by cosine similarity among the chunks embedded with `embeddingModel`. The cast to
    * `vector(N)`, the model filter and an ORDER BY on the bare distance are what let PostgreSQL use
    * the partial HNSW index created by `ensureVectorIndex`.
+   *
+   * The query runs in a transaction that first sets `hnsw.ef_search` for that transaction only.
+   * An HNSW scan returns at most `ef_search` rows, so it is raised to k when k is larger: with
+   * pgvector's default of 40, asking for 100 rerank candidates would silently return about 40.
    */
   async search(query: readonly number[], embeddingModel: string, k: number): Promise<RetrievedChunk[]> {
     if (k <= 0) return [];
     const dimensions = query.length;
     if (!Number.isInteger(dimensions) || dimensions < 1) throw new Error('query vector is empty');
-    const rows = await this.db.query<ChunkRow>(vectorSearchSql(dimensions), [toVectorLiteral(query), embeddingModel, k]);
+    const efSearch = searchBreadth(this.efSearch, k);
+    const literal = toVectorLiteral(query);
+    const rows = await this.db.transaction(async (tx) => {
+      await tx.query("SELECT set_config('hnsw.ef_search', $1, true)", [String(efSearch)]);
+      return tx.query<ChunkRow>(vectorSearchSql(dimensions), [literal, embeddingModel, k]);
+    });
     return rows.map((row) => ({
       score: Number(row.score),
       chunk: {
@@ -176,7 +206,11 @@ async function insertChunks(tx: SqlExecutor, documentId: string, document: NewDo
   }
 }
 
-/** pgvector's text format, `[0.1,0.2,...]`. NaN or Infinity would be rejected by PostgreSQL anyway. */
+/** The `hnsw.ef_search` a search for k rows uses: the configured breadth, at least k, at most 1000. */
+export function searchBreadth(efSearch: number, k: number): number {
+  return Math.min(MAX_EF_SEARCH, Math.max(efSearch, Math.ceil(k)));
+}
+
 /**
  * The similarity query behind `DocumentStore.search`. Parameters: $1 query vector literal,
  * $2 embedding model, $3 k. Exported so the benchmark can EXPLAIN the exact SQL the API runs.
@@ -193,6 +227,7 @@ export function vectorSearchSql(dimensions: number): string {
        LIMIT $3`;
 }
 
+/** pgvector's text format, `[0.1,0.2,...]`. NaN or Infinity would be rejected by PostgreSQL anyway. */
 export function toVectorLiteral(vector: readonly number[]): string {
   for (const value of vector) {
     if (!Number.isFinite(value)) throw new Error('vector contains a non-finite value');

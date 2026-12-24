@@ -20,7 +20,7 @@ async function main(): Promise<void> {
   const provider = createAiProvider(config);
   await prepareDatabase(db, provider);
 
-  const app = await buildApp({ config, services: { db, store: new DocumentStore(db), provider } });
+  const app = await buildApp({ config, services: { db, store: new DocumentStore(db, { efSearch: config.VECTOR_EF_SEARCH }), provider } });
   app.addHook('onClose', async () => db.close());
 
   for (const signal of ['SIGINT', 'SIGTERM'] as const) {

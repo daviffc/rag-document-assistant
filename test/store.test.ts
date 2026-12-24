@@ -2,10 +2,10 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeAiProvider } from '../src/ai/fake.ts';
-import type { SqlClient } from '../src/db/client.ts';
+import type { SqlClient, SqlExecutor } from '../src/db/client.ts';
 import { ensureVectorIndex, migrate, MIGRATIONS, vectorIndexName } from '../src/db/migrations.ts';
 import { addDocument, createPgVectorRetriever, prepareDatabase } from '../src/documents/service.ts';
-import { DocumentStore, toVectorLiteral } from '../src/documents/store.ts';
+import { DEFAULT_EF_SEARCH, DocumentStore, searchBreadth, toVectorLiteral } from '../src/documents/store.ts';
 import { InMemoryVectorIndex } from '../src/retrieval/vector-index.ts';
 import { ingestDocument } from '../src/ingest/index.ts';
 import type { SourcedChunk } from '../src/ingest/types.ts';
@@ -152,6 +152,71 @@ describe.each(databaseBackends())('DocumentStore on $name', ({ create }) => {
     expect(await createPgVectorRetriever(store, provider).search('pump seal', 5)).toEqual([]);
     const hits = await createPgVectorRetriever(store, other).search('pump seal', 5);
     expect(hits[0]!.chunk).toMatchObject({ document: 'p-3.docx', location: { kind: 'body' } });
+  });
+
+  it('sets hnsw.ef_search for the search transaction only', async () => {
+    const content = await buildDocx('Valve V-1 (fictitious)', ['Grease the valve stem every quarter.']);
+    await addDocument(store, provider, 'v-1.docx', content);
+    const before = await db.query<{ value: string }>("SELECT current_setting('hnsw.ef_search') AS value");
+
+    const tuned = new DocumentStore(db, { efSearch: 123 });
+    const hits = await createPgVectorRetriever(tuned, provider).search('valve stem', 3);
+    expect(hits[0]!.chunk.document).toBe('v-1.docx');
+
+    const after = await db.query<{ value: string }>("SELECT current_setting('hnsw.ef_search') AS value");
+    expect(after[0]!.value).toBe(before[0]!.value);
+    expect(after[0]!.value).not.toBe('123');
+  });
+});
+
+/** A SqlClient that records every statement and the transaction it ran in, and returns no rows. */
+function recordingClient(): { client: SqlClient; statements: { text: string; params: readonly unknown[]; inTransaction: boolean }[] } {
+  const statements: { text: string; params: readonly unknown[]; inTransaction: boolean }[] = [];
+  const executor = (inTransaction: boolean): SqlExecutor => ({
+    async query<Row>(text: string, params: readonly unknown[] = []) {
+      statements.push({ text, params, inTransaction });
+      return [] as Row[];
+    },
+  });
+  return {
+    statements,
+    client: {
+      ...executor(false),
+      transaction: async (work) => work(executor(true)),
+      close: async () => {},
+    },
+  };
+}
+
+describe('DocumentStore search breadth', () => {
+  it('sets hnsw.ef_search in the same transaction as the similarity query', async () => {
+    const { client, statements } = recordingClient();
+    await new DocumentStore(client).search([0.1, 0.2, 0.3], 'model', 5);
+    expect(statements).toHaveLength(2);
+    expect(statements.every((statement) => statement.inTransaction)).toBe(true);
+    expect(statements[0]).toMatchObject({ text: expect.stringContaining("set_config('hnsw.ef_search'"), params: [String(DEFAULT_EF_SEARCH)] });
+    expect(statements[1]!.text).toContain('ORDER BY');
+  });
+
+  it('raises ef_search to k, because an HNSW scan returns at most ef_search rows', async () => {
+    const { client, statements } = recordingClient();
+    await new DocumentStore(client, { efSearch: 40 }).search([1, 0], 'model', 100);
+    expect(statements[0]!.params).toEqual(['100']);
+  });
+
+  it('keeps ef_search within what pgvector accepts', () => {
+    expect(searchBreadth(100, 5)).toBe(100);
+    expect(searchBreadth(40, 60)).toBe(60);
+    expect(searchBreadth(900, 2000)).toBe(1000);
+    expect(() => new DocumentStore(recordingClient().client, { efSearch: 0 })).toThrow(/1 to 1000/);
+    expect(() => new DocumentStore(recordingClient().client, { efSearch: 1001 })).toThrow(/1 to 1000/);
+    expect(() => new DocumentStore(recordingClient().client, { efSearch: 2.5 })).toThrow(/1 to 1000/);
+  });
+
+  it('runs no statement when k is zero', async () => {
+    const { client, statements } = recordingClient();
+    expect(await new DocumentStore(client).search([1], 'model', 0)).toEqual([]);
+    expect(statements).toEqual([]);
   });
 });
 

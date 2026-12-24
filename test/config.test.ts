@@ -16,6 +16,13 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ RERANK_CANDIDATES: '0' })).toThrow(ConfigError);
   });
 
+  it('defaults VECTOR_EF_SEARCH to 100 and keeps it within pgvector limits', () => {
+    expect(loadConfig({}).VECTOR_EF_SEARCH).toBe(100);
+    expect(loadConfig({ VECTOR_EF_SEARCH: '200' }).VECTOR_EF_SEARCH).toBe(200);
+    expect(() => loadConfig({ VECTOR_EF_SEARCH: '0' })).toThrow(ConfigError);
+    expect(() => loadConfig({ VECTOR_EF_SEARCH: '1001' })).toThrow(ConfigError);
+  });
+
   it('treats an empty METRICS_TOKEN as unset and rejects a short one', () => {
     expect(loadConfig({}).METRICS_TOKEN).toBeUndefined();
     expect(loadConfig({ METRICS_TOKEN: '  ' }).METRICS_TOKEN).toBeUndefined();

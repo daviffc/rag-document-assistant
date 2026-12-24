@@ -94,13 +94,19 @@ async function openDatabase(): Promise<SqlClient> {
   return createPgClient({ connectionString: url, max: 2 });
 }
 
-/** A store whose queries all run on one transaction, so `SET LOCAL` applies to them. */
-function storeOn(tx: SqlExecutor): DocumentStore {
-  return new DocumentStore({
-    ...tx,
-    transaction: (work) => work(tx),
-    close: async () => {},
-  });
+/**
+ * A store whose queries all run on one transaction, so `SET LOCAL` applies to them. `efSearch` is
+ * what the store itself sets before each search, as it does in the API.
+ */
+function storeOn(tx: SqlExecutor, efSearch?: number): DocumentStore {
+  return new DocumentStore(
+    {
+      ...tx,
+      transaction: (work) => work(tx),
+      close: async () => {},
+    },
+    { efSearch },
+  );
 }
 
 async function resetSchema(db: SqlClient): Promise<void> {
@@ -140,10 +146,11 @@ async function runMode(
   db: SqlClient,
   settings: string[],
   queries: readonly number[][],
+  efSearch?: number,
 ): Promise<{ latencies: number[]; ids: string[][]; usesIndex: boolean }> {
   return db.transaction(async (tx) => {
     for (const setting of settings) await tx.query(setting);
-    const store = storeOn(tx);
+    const store = storeOn(tx, efSearch);
     const plan = await tx.query<Record<string, unknown>>(`EXPLAIN ${vectorSearchSql(dimensions)}`, [
       toVectorLiteral(queries[0]!),
       MODEL,
@@ -183,7 +190,7 @@ async function benchmarkSize(db: SqlClient, rows: number): Promise<SizeResult> {
     },
   ];
   for (const ef of efSearchValues) {
-    const run = await runMode(db, [`SET LOCAL hnsw.ef_search = ${ef}`], queries);
+    const run = await runMode(db, [`SET LOCAL hnsw.ef_search = ${ef}`], queries, ef);
     results.push({
       mode: `hnsw ef_search=${ef}`,
       p50: percentile(run.latencies, 50),
@@ -261,7 +268,7 @@ async function main(): Promise<void> {
         const parts = results.map(
           (r) => `${r.mode} (${plan(r)}): p50 ${ms(r.p50)} ms, p95 ${ms(r.p95)} ms${r.recall === undefined ? '' : `, recall ${(r.recall * 100).toFixed(1)}%`}`,
         );
-        console.log(`::notice title=Vector search, ${rows} rows::insert ${Math.round(rows / insertSeconds)} rows/s | ${parts.join(' | ')}`);
+        console.log(`::notice title=Vector search (${rows} rows)::insert ${Math.round(rows / insertSeconds)} rows/s | ${parts.join(' | ')}`);
       }
     }
   } finally {
