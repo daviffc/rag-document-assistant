@@ -14,7 +14,7 @@ documentation, and only after CI is green.
 - [x] 9. Packaging: Dockerfile, docker-compose (API + Postgres/pgvector), one-command quickstart, image smoke test in CI, final README with eval table (the LLM-graded table stays pending until a `GEMINI_API_KEY` is available)
 - [x] 10. Demo deployment: Render Blueprint (`render.yaml`), `docs/deploy.md`, optional `METRICS_TOKEN` so `/metrics` can sit behind a public URL
 - [x] 11. Performance: vector search benchmark (`npm run bench:vector`, `bench` CI job against real PostgreSQL + pgvector), CI numbers in the README, and the decision taken from them: `hnsw.ef_search` = 100 by default (`VECTOR_EF_SEARCH`), raised to k when k is larger
-- [ ] 12. Study guide: `docs/SYSTEM-DESIGN.pt-BR.md`
+- [x] 12. Technical summary in Portuguese: `docs/SYSTEM-DESIGN.pt-BR.md`
 
 Not applicable: OpenTelemetry tracing. The API is a single process whose only outbound calls are
 PostgreSQL and the AI provider; the correlation id in logs plus the per-call AI latency histogram
