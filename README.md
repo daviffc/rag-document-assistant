@@ -6,6 +6,9 @@ An HTTP API that ingests PDF, DOCX and XLSX documents, indexes them in PostgreSQ
 answers questions **citing where each answer came from** (document, page or sheet, chunk position).
 When the answer is not in the documents, it says so instead of guessing.
 
+A technical summary in Portuguese (architecture, flows, data model, decisions, failure handling) is in
+[docs/SYSTEM-DESIGN.pt-BR.md](docs/SYSTEM-DESIGN.pt-BR.md).
+
 Built with Node.js 22, TypeScript and Fastify. Every AI call goes through a provider interface: a
 deterministic fake provider keeps tests and CI offline and free, and Gemini is used when
 `GEMINI_API_KEY` is set.
